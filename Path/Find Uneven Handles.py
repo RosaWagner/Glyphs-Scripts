@@ -109,8 +109,6 @@ def layerProblems(layer, s):
 			if p1n.type != GSOFFCURVE or p2n.type != GSOFFCURVE:
 				continue
 			pts = [(n.position.x, n.position.y) for n in (p0n, p1n, p2n, node)]
-			if math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]) < s["minLength"]:
-				continue
 			t = tensions(*(pts + [math.radians(s["minTurn"])]))
 			if t is None:
 				continue
@@ -283,7 +281,6 @@ class FindUnevenHandles(object):
 		below = self.field("    longer handle tension at least", "ratio", 2.0, "× the shorter", below)
 		below = self.checkbox("Close to an inflection", "inflection", True, below)
 		below = self.field("    a handle reaches", "tension", 0.9, "of the way to the crossing", below)
-		below = self.field("Ignore curves shorter than", "minLength", 20, "units", below)
 		below = self.field("Ignore curves turning less than", "minTurn", 10, "°", below)
 		below = self.checkbox("Selected glyphs only", "selected", False, below)
 		below = self.checkbox("Exporting glyphs only", "exporting", True, below)
@@ -310,7 +307,6 @@ class FindUnevenHandles(object):
 		s = dict((key, bool(box.state())) for key, box in self.boxes.items())
 		s["ratio"] = number(self.fields["ratio"][0], 2.0, 1.0)
 		s["tension"] = number(self.fields["tension"][0], 0.9, 0.0)
-		s["minLength"] = number(self.fields["minLength"][0], 20, 0.0)
 		s["minTurn"] = number(self.fields["minTurn"][0], 10, 0.0)
 		for key, value in s.items():
 			Glyphs.defaults[PREFIX + key] = value
@@ -347,8 +343,8 @@ class FindUnevenHandles(object):
 		self.tab = showInTab(font, tab, layers)
 
 		Glyphs.clearLog()
-		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, curves ≥ %g units, turning ≥ %g°)" % (
-			font.familyName, s["ratio"], s["tension"], s["minLength"], s["minTurn"]))
+		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, turning ≥ %g°)" % (
+			font.familyName, s["ratio"], s["tension"], s["minTurn"]))
 		print("\n".join(log) if log else "No uneven handles.")
 		self.status.setStringValue_("%s: %d uneven, %d close to an inflection (%.1f s)" % (
 			time.strftime("%H:%M:%S"), len(uGlyphs), len(iGlyphs), time.time() - start))
