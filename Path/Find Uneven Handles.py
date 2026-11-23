@@ -192,8 +192,6 @@ def scanFont(font, s):
 	glyphsByKind = dict((k, set()) for k, _ in KINDS)
 	log, selections = [], []
 	for glyph in glyphs:
-		if s["exporting"] and not glyph.export:
-			continue
 		for layer in glyph.layers:
 			if not (layer.isMasterLayer or layer.isSpecialLayer) or not layer.paths:
 				continue
@@ -281,66 +279,106 @@ class FindUnevenHandles(object):
 		self.build()
 		self.update(None)
 
-	def checkbox(self, title, key, default, above):
+	# ---------- layout helpers: every row is pinned top-down, nothing stretches ----------
+
+	def hug(self, view):
+		"""Keep a control at its natural height (otherwise Auto Layout may stretch it)."""
+		view.setContentHuggingPriority_forOrientation_(1000, 1)
+		view.setContentCompressionResistancePriority_forOrientation_(1000, 1)
+
+	def checkbox(self, title, key, default, above, gap=6, indent=16):
 		box = NSButton.checkboxWithTitle_target_action_(title, None, None)
 		box.setTranslatesAutoresizingMaskIntoConstraints_(False)
 		box.setState_(1 if pref(key, default) else 0)
+		self.hug(box)
 		self.window.add(box)
-		autoLayout(box.topAnchor(), above, 8)
-		autoLayout(box.leadingAnchor(), self.window.left, 16)
+		autoLayout(box.topAnchor(), above, gap)
+		autoLayout(box.leadingAnchor(), self.window.left, indent)
 		self.boxes[key] = box
-		return box.bottomAnchor()
+		return box
 
-	def field(self, before, key, default, after, above):
+	def inlineField(self, anchorView, before, key, default, after):
+		"""'before [field] after' on the same row, right of anchorView."""
 		w = self.window
-		label = Label(text=before)
 		field = NSTextField.textFieldWithString_("%g" % pref(key, default))
 		field.setTranslatesAutoresizingMaskIntoConstraints_(False)
-		w.add(label)
+		self.hug(field)
 		w.add(field)
-		autoLayout(field.topAnchor(), above, 8)
-		autoLayout(field.widthAnchor(), None, 48)
-		autoLayout(label.left, w.left, 16)
-		autoLayout(label.top, field.topAnchor(), 3)
-		autoLayout(field.leadingAnchor(), label.right, 6)
+		autoLayout(field.widthAnchor(), None, 44)
+		autoLayout(field.centerYAnchor(), anchorView.centerYAnchor(), 0)
+		left = anchorView.trailingAnchor()
+		if before:
+			label = Label(text=before)
+			w.add(label)
+			autoLayout(label.left, left, 6)
+			autoLayout(label.centerYAnchor(), field.centerYAnchor(), 0)
+			left = label.right
+		autoLayout(field.leadingAnchor(), left, 6)
 		if after:
 			unit = Label(text=after)
 			w.add(unit)
 			autoLayout(unit.left, field.trailingAnchor(), 6)
-			autoLayout(unit.top, field.topAnchor(), 3)
+			autoLayout(unit.centerYAnchor(), field.centerYAnchor(), 0)
 		self.fields[key] = (field, default)
-		return field.bottomAnchor()
+		return field
+
+	def header(self, text, above, gap):
+		label = Label(text=text)
+		label.setFont_(NSFont.boldSystemFontOfSize_(12))
+		self.window.add(label)
+		autoLayout(label.top, above, gap)
+		autoLayout(label.left, self.window.left, 16)
+		return label
 
 	def build(self):
-		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 440))
+		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 420, 300))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
 		self.window = w
 		self.boxes = {}
 		self.fields = {}
-		autoLayout(w.contentView().widthAnchor(), None, 380, relation=NSLayoutRelationGreaterThanOrEqual)
+		autoLayout(w.contentView().widthAnchor(), None, 420, relation=NSLayoutRelationGreaterThanOrEqual)
 
-		title = Label(text="Look for")
-		title.setFont_(NSFont.boldSystemFontOfSize_(12))
-		w.add(title)
-		autoLayout(title.top, w.top, 14)
-		autoLayout(title.left, w.left, 16)
+		# --- what to look for ---
+		title = self.header("Look for", w.top, 14)
+		box = self.checkbox("Uneven handles:", "uneven", True, title.bottom, gap=8)
+		self.inlineField(box, "one", "ratio", 2.0, "× longer than the other")
+		box.setToolTip_("Handle lengths compared relative to the triangle the two handles form (tension). Retracted handles are always flagged.")
+		box = self.checkbox("Near inflection:", "inflection", True, box.bottomAnchor(), gap=10)
+		self.inlineField(box, "a handle reaches", "tension", 0.9, "of the way")
+		box.setToolTip_("A handle reaches at least this fraction of the way to where the two handle lines cross (1 = all the way; beyond that the curve can get an inflection).")
+		# applies to both checks above
+		turnLabel = Label(text="Both: ignore curves turning less than")
+		turnLabel.setFont_(NSFont.systemFontOfSize_(NSFont.smallSystemFontSize()))
+		w.add(turnLabel)
+		turn = NSTextField.textFieldWithString_("%g" % pref("minTurn", 10))
+		turn.setTranslatesAutoresizingMaskIntoConstraints_(False)
+		turn.setControlSize_(NSControlSizeSmall)
+		turn.setFont_(NSFont.systemFontOfSize_(NSFont.smallSystemFontSize()))
+		self.hug(turn)
+		w.add(turn)
+		autoLayout(turn.topAnchor(), box.bottomAnchor(), 8)
+		autoLayout(turn.widthAnchor(), None, 36)
+		autoLayout(turnLabel.left, w.left, 36)
+		autoLayout(turnLabel.centerYAnchor(), turn.centerYAnchor(), 0)
+		autoLayout(turn.leadingAnchor(), turnLabel.right, 6)
+		degree = Label(text="°")
+		w.add(degree)
+		autoLayout(degree.left, turn.trailingAnchor(), 3)
+		autoLayout(degree.centerYAnchor(), turn.centerYAnchor(), 0)
+		self.fields["minTurn"] = (turn, 10)
+		box = self.checkbox("Missing inflection points", "inflectionPoint", True, turn.bottomAnchor(), gap=10)
+		box.setToolTip_("The curve changes its direction of bend inside a segment, with no node there. The position is logged in the Macro window.")
 
-		below = title.bottom
-		below = self.checkbox("Uneven handles", "uneven", True, below)
-		below = self.field("    longer handle tension at least", "ratio", 2.0, "× the shorter", below)
-		below = self.checkbox("Close to an inflection", "inflection", True, below)
-		below = self.field("    a handle reaches", "tension", 0.9, "of the way to the crossing", below)
-		below = self.field("    ignore curves turning less than", "minTurn", 10, "°", below)
-		below = self.checkbox("Missing inflection points", "inflectionPoint", True, below)
-		below = self.checkbox("Selected glyphs only", "selected", False, below)
-		below = self.checkbox("Exporting glyphs only", "exporting", True, below)
-		below = self.checkbox("Select flagged handles (ready for CurveEQ Balance)", "select", True, below)
-		below = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, below)
+		# --- script settings, separated from the checks ---
+		settings = self.header("Settings", box.bottomAnchor(), 20)
+		box = self.checkbox("Selected glyphs only", "selected", False, settings.bottom, gap=8)
+		box = self.checkbox("Select flagged handles (ready for CurveEQ Balance)", "select", True, box.bottomAnchor())
+		box = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, box.bottomAnchor())
 
 		self.status = Label(text="", wrapps=True, sizeStyle=NSControlSizeSmall)
 		w.add(self.status)
-		autoLayout(self.status.top, below, 12)
+		autoLayout(self.status.top, box.bottomAnchor(), 16)
 		autoLayout(self.status.left, w.left, 16)
 		autoLayout(self.status.right, w.right, -16)
 
@@ -351,6 +389,9 @@ class FindUnevenHandles(object):
 		autoLayout(self.button.right, w.right, -16)
 		autoLayout(self.button.bottom, w.bottom, -14)
 
+		# size the panel to its content, so no row gets stretched to fill a too-tall window
+		w.contentView().layoutSubtreeIfNeeded()
+		w.setContentSize_(w.contentView().fittingSize())
 		w.open()
 		w.makeKeyWindow()
 
