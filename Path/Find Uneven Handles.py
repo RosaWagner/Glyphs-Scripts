@@ -347,32 +347,32 @@ class FindUnevenHandles(object):
 		box = self.checkbox("Near inflection:", "inflection", True, box.bottomAnchor(), gap=10)
 		self.inlineField(box, "a handle reaches", "tension", 0.9, "of the way")
 		box.setToolTip_("A handle reaches at least this fraction of the way to where the two handle lines cross (1 = all the way; beyond that the curve can get an inflection).")
-		# applies to both checks above
-		turnLabel = Label(text="Both: ignore curves turning less than")
-		turnLabel.setFont_(NSFont.systemFontOfSize_(NSFont.smallSystemFontSize()))
+		box = self.checkbox("Missing inflection points", "inflectionPoint", True, box.bottomAnchor(), gap=10)
+		box.setToolTip_("The curve changes its direction of bend inside a segment, with no node there. The position is logged in the Macro window.")
+
+		# --- script settings, separated from the checks ---
+		settings = self.header("Settings", box.bottomAnchor(), 20)
+		# minimum turn: only for uneven / near inflection. Not for missing inflections:
+		# an S-curve's start and end tangents are often nearly parallel, so its "turn"
+		# is small by nature and the filter would hide most real inflections.
+		turnLabel = Label(text="Uneven / near inflection: ignore curves turning less than")
 		w.add(turnLabel)
 		turn = NSTextField.textFieldWithString_("%g" % pref("minTurn", 10))
 		turn.setTranslatesAutoresizingMaskIntoConstraints_(False)
-		turn.setControlSize_(NSControlSizeSmall)
-		turn.setFont_(NSFont.systemFontOfSize_(NSFont.smallSystemFontSize()))
 		self.hug(turn)
 		w.add(turn)
-		autoLayout(turn.topAnchor(), box.bottomAnchor(), 8)
+		autoLayout(turn.topAnchor(), settings.bottom, 8)
 		autoLayout(turn.widthAnchor(), None, 36)
-		autoLayout(turnLabel.left, w.left, 36)
+		autoLayout(turnLabel.left, w.left, 16)
 		autoLayout(turnLabel.centerYAnchor(), turn.centerYAnchor(), 0)
 		autoLayout(turn.leadingAnchor(), turnLabel.right, 6)
 		degree = Label(text="°")
 		w.add(degree)
 		autoLayout(degree.left, turn.trailingAnchor(), 3)
 		autoLayout(degree.centerYAnchor(), turn.centerYAnchor(), 0)
+		turnLabel.setToolTip_("Nearly straight curves can't be balanced on the unit grid: a 1-unit handle move flips the tensions.")
 		self.fields["minTurn"] = (turn, 10)
-		box = self.checkbox("Missing inflection points", "inflectionPoint", True, turn.bottomAnchor(), gap=10)
-		box.setToolTip_("The curve changes its direction of bend inside a segment, with no node there. The position is logged in the Macro window.")
-
-		# --- script settings, separated from the checks ---
-		settings = self.header("Settings", box.bottomAnchor(), 20)
-		box = self.checkbox("Selected glyphs only", "selected", False, settings.bottom, gap=8)
+		box = self.checkbox("Selected glyphs only", "selected", False, turn.bottomAnchor(), gap=8)
 		box = self.checkbox("Select flagged handles (ready for CurveEQ Balance)", "select", True, box.bottomAnchor())
 		box = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, box.bottomAnchor())
 
