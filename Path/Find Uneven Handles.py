@@ -6,15 +6,18 @@ Finds curves with obviously uneven handles, the ones CurveEQ Balance would even 
 and shows the glyphs in a tab:
 - line "uneven:": one handle is much longer than the other, relative to the triangle
   the handles form (tension ratio above the threshold, or one handle retracted)
-- line "inflection:": a handle reaches (almost) to the point where the two handle lines
-  cross, so the curve is close to getting an inflection
-Both kinds tend to make bumps when converted to TrueType curves.
-Only curves CurveEQ Balance can work on are checked: both handles on the same side of
-the curve and handle directions at least 45° apart (S-curves are skipped).
+- line "near inflection:": a handle reaches (almost) to the point where the two handle
+  lines cross, so the curve is close to getting an inflection
+- line "missing inflection:": the curve has an inflection point inside it (curvature
+  changes direction) without a node there; the position is logged
+All three tend to make bumps when converted to TrueType curves.
+Uneven / near inflection only check curves CurveEQ Balance can work on: both handles on
+the same side of the curve and handle directions at least 45° apart (S-curves are skipped
+there; they are what the inflection check finds).
 Nearly straight curves (turning less than the minimum angle, default 10°) are skipped:
 on them the tensions swing wildly with 1-unit handle moves, so they can't be balanced.
 A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
-so fixed glyphs drop out. With "Select uneven handles" on, the handles of the flagged
+so fixed glyphs drop out. With "Select flagged handles" on, the handles of the flagged
 curves are selected in every layer, so CurveEQ Balance can be run right away.
 Checks master and brace/bracket layers (paths only, components are skipped); each glyph
 is shown in the master (or brace/bracket layer) where the uneven handles are.
@@ -34,9 +37,17 @@ except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
 PREFIX = "com.klim.FindUnevenHandles."
-LABEL_U = "uneven: "
-LABEL_I = "inflection: "
+KIND_UNEVEN = "uneven"
+KIND_CLOSE = "near inflection"
+KIND_POINT = "missing inflection"
+# (kind, tab label), in tab order
+KINDS = [
+	(KIND_UNEVEN, "uneven: "),
+	(KIND_CLOSE, "near inflection: "),
+	(KIND_POINT, "missing inflection: "),
+]
 LABEL_NONE = "no uneven handles"
+T_EPS = 1e-3  # ignore inflections at the very ends of a curve
 MIN_ANGLE = math.radians(45)  # same condition as CurveEQ Balance
 
 
@@ -86,7 +97,7 @@ def tensions(p0, p1, p2, p3, minTurn=0.0):
 
 
 def judge(t0, t3, ratioLimit, tensionLimit):
-	"""(uneven?, inflection?, ratio)"""
+	"""(uneven?, close to an inflection?, ratio)"""
 	low, high = min(t0, t3), max(t0, t3)
 	if low == 0:
 		# retracted handle: the other handle defines the crossing (tension 1 by definition)
@@ -95,8 +106,37 @@ def judge(t0, t3, ratioLimit, tensionLimit):
 	return ratio >= ratioLimit, high >= tensionLimit, ratio
 
 
+def inflectionTs(p0, p1, p2, p3):
+	"""t values strictly inside the curve where its curvature changes sign."""
+	A = (p1[0] - p0[0], p1[1] - p0[1])
+	B = (p2[0] - 2 * p1[0] + p0[0], p2[1] - 2 * p1[1] + p0[1])
+	C = (p3[0] - 3 * p2[0] + 3 * p1[0] - p0[0], p3[1] - 3 * p2[1] + 3 * p1[1] - p0[1])
+	cross = lambda u, v: u[0] * v[1] - u[1] * v[0]
+	# cross(B'(t), B''(t)) / 6 = a + b t + c t²
+	a, b, c = cross(A, B), cross(A, C), cross(B, C)
+	scale = max(abs(a), abs(b), abs(c))
+	if scale < 1e-9:
+		return []  # straight line drawn as a curve
+	a, b, c = a / scale, b / scale, c / scale
+	if abs(c) < 1e-12:
+		ts = [-a / b] if abs(b) > 1e-12 else []
+	else:
+		disc = b * b - 4 * a * c
+		if disc <= 1e-12:
+			return []  # no real root, or a double root: curvature touches 0 but keeps its sign
+		r = math.sqrt(disc)
+		ts = [(-b + r) / (2 * c), (-b - r) / (2 * c)]
+	return sorted(t for t in ts if T_EPS < t < 1 - T_EPS)
+
+
+def cubicPoint(p0, p1, p2, p3, t):
+	mt = 1 - t
+	return tuple(mt ** 3 * a + 3 * mt * mt * t * b + 3 * mt * t * t * c + t ** 3 * d
+		for a, b, c, d in zip(p0, p1, p2, p3))
+
+
 def layerProblems(layer, s):
-	"""[(kind, offcurve nodes, description)] for one layer."""
+	"""[(kinds, offcurve nodes, description)] for one layer."""
 	problems = []
 	for path in layer.paths:
 		nodes = list(path.nodes)
@@ -109,23 +149,38 @@ def layerProblems(layer, s):
 			if p1n.type != GSOFFCURVE or p2n.type != GSOFFCURVE:
 				continue
 			pts = [(n.position.x, n.position.y) for n in (p0n, p1n, p2n, node)]
-			t = tensions(*(pts + [math.radians(s["minTurn"])]))
-			if t is None:
-				continue
-			uneven, inflection, ratio = judge(t[0], t[1], s["ratio"], s["tension"])
-			uneven = uneven and s["uneven"]
-			inflection = inflection and s["inflection"]
-			if not (uneven or inflection):
-				continue
-			desc = "(%d, %d)→(%d, %d) tensions %.2f / %.2f, ratio %s" % (
-				round(pts[0][0]), round(pts[0][1]), round(pts[3][0]), round(pts[3][1]),
-				t[0], t[1], "∞ (retracted handle)" if ratio == float("inf") else "%.2f" % ratio)
-			kinds = [k for k, on in (("uneven", uneven), ("inflection", inflection)) if on]
-			problems.append((kinds, (p1n, p2n), desc))
+			kinds, details = [], []
+
+			if s["inflectionPoint"]:
+				ts = inflectionTs(*pts)
+				if ts:
+					kinds.append(KIND_POINT)
+					details.append("inflection at " + ", ".join(
+						"(%d, %d)" % tuple(round(v) for v in cubicPoint(*(pts + [t]))) for t in ts))
+
+			if s["uneven"] or s["inflection"]:
+				t = tensions(*(pts + [math.radians(s["minTurn"])]))
+				if t is not None:
+					uneven, close, ratio = judge(t[0], t[1], s["ratio"], s["tension"])
+					uneven = uneven and s["uneven"]
+					close = close and s["inflection"]
+					if uneven:
+						kinds.append(KIND_UNEVEN)
+					if close:
+						kinds.append(KIND_CLOSE)
+					if uneven or close:
+						details.append("tensions %.2f / %.2f, ratio %s" % (
+							t[0], t[1], "∞ (retracted handle)" if ratio == float("inf") else "%.2f" % ratio))
+
+			if kinds:
+				desc = "(%d, %d)→(%d, %d) %s" % (
+					round(pts[0][0]), round(pts[0][1]), round(pts[3][0]), round(pts[3][1]), "; ".join(details))
+				problems.append((kinds, (p1n, p2n), desc))
 	return problems
 
 
 def scanFont(font, s):
+	"""{kind: [layers]}, {kind: set(glyph names)}, log lines, [(layer, handles)]"""
 	if s["selected"]:
 		glyphs = []
 		for layer in font.selectedLayers or []:
@@ -133,11 +188,12 @@ def scanFont(font, s):
 				glyphs.append(layer.parent)
 	else:
 		glyphs = list(font.glyphs)
-	uGlyphs, iGlyphs, uLayers, iLayers, log, selections = [], [], [], [], [], []
+	layersByKind = dict((k, []) for k, _ in KINDS)
+	glyphsByKind = dict((k, set()) for k, _ in KINDS)
+	log, selections = [], []
 	for glyph in glyphs:
 		if s["exporting"] and not glyph.export:
 			continue
-		foundU = foundI = False
 		for layer in glyph.layers:
 			if not (layer.isMasterLayer or layer.isSpecialLayer) or not layer.paths:
 				continue
@@ -147,21 +203,15 @@ def scanFont(font, s):
 			handles = []
 			kindsHere = set()
 			for kinds, offcurves, desc in problems:
-				log.append("%-20s %-24s %-18s %s" % (glyph.name, layer.name, "+".join(kinds), desc))
+				log.append("%-20s %-24s %-30s %s" % (glyph.name, layer.name, " + ".join(kinds), desc))
 				handles.extend(offcurves)
 				kindsHere.update(kinds)
-				foundU = foundU or "uneven" in kinds
-				foundI = foundI or "inflection" in kinds
 			selections.append((layer, handles))
-			if "uneven" in kindsHere:
-				uLayers.append(layer)
-			if "inflection" in kindsHere:
-				iLayers.append(layer)
-		if foundU:
-			uGlyphs.append(glyph)
-		if foundI:
-			iGlyphs.append(glyph)
-	return uGlyphs, iGlyphs, uLayers, iLayers, log, selections
+			for kind, _ in KINDS:
+				if kind in kindsHere:
+					layersByKind[kind].append(layer)
+					glyphsByKind[kind].add(glyph.name)
+	return layersByKind, glyphsByKind, log, selections
 
 
 def charLayers(font, text, masterId):
@@ -207,7 +257,7 @@ def isResultTab(tab):
 		text = tab.text or ""
 	except Exception:
 		return False
-	return text.startswith(LABEL_U.strip()) or text.startswith(LABEL_I.strip()) or text.startswith(LABEL_NONE)
+	return any(text.startswith(label.strip()) for _, label in KINDS) or text.startswith(LABEL_NONE)
 
 
 # ---------- panel ----------
@@ -262,7 +312,7 @@ class FindUnevenHandles(object):
 		return field.bottomAnchor()
 
 	def build(self):
-		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 410))
+		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 440))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
 		self.window = w
@@ -281,10 +331,11 @@ class FindUnevenHandles(object):
 		below = self.field("    longer handle tension at least", "ratio", 2.0, "× the shorter", below)
 		below = self.checkbox("Close to an inflection", "inflection", True, below)
 		below = self.field("    a handle reaches", "tension", 0.9, "of the way to the crossing", below)
-		below = self.field("Ignore curves turning less than", "minTurn", 10, "°", below)
+		below = self.field("    ignore curves turning less than", "minTurn", 10, "°", below)
+		below = self.checkbox("Missing inflection points", "inflectionPoint", True, below)
 		below = self.checkbox("Selected glyphs only", "selected", False, below)
 		below = self.checkbox("Exporting glyphs only", "exporting", True, below)
-		below = self.checkbox("Select uneven handles (ready for CurveEQ Balance)", "select", True, below)
+		below = self.checkbox("Select flagged handles (ready for CurveEQ Balance)", "select", True, below)
 		below = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, below)
 
 		self.status = Label(text="", wrapps=True, sizeStyle=NSControlSizeSmall)
@@ -328,17 +379,17 @@ class FindUnevenHandles(object):
 			self.status.setStringValue_("No font open.")
 			return
 		s = self.settings()
-		if not (s["uneven"] or s["inflection"]):
-			self.status.setStringValue_("Tick uneven handles and/or close to an inflection.")
+		if not (s["uneven"] or s["inflection"] or s["inflectionPoint"]):
+			self.status.setStringValue_("Tick at least one thing to look for.")
 			return
 		start = time.time()
-		uGlyphs, iGlyphs, uLayers, iLayers, log, selections = scanFont(font, s)
+		layersByKind, glyphsByKind, log, selections = scanFont(font, s)
 
 		if s["select"]:
 			for layer, handles in selections:
 				layer.selection = handles
 
-		layers = tabLayers(font, [(LABEL_U, uLayers), (LABEL_I, iLayers)], LABEL_NONE)
+		layers = tabLayers(font, [(label, layersByKind[kind]) for kind, label in KINDS], LABEL_NONE)
 		tab = self.resultTab(font) if s["reuse"] else None
 		self.tab = showInTab(font, tab, layers)
 
@@ -346,8 +397,8 @@ class FindUnevenHandles(object):
 		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, turning ≥ %g°)" % (
 			font.familyName, s["ratio"], s["tension"], s["minTurn"]))
 		print("\n".join(log) if log else "No uneven handles.")
-		self.status.setStringValue_("%s: %d uneven, %d close to an inflection (%.1f s)" % (
-			time.strftime("%H:%M:%S"), len(uGlyphs), len(iGlyphs), time.time() - start))
+		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
+		self.status.setStringValue_("%s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
 
 
 # a panel left open by a previous run: just refresh it, otherwise open a new one
