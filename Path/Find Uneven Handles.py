@@ -159,7 +159,8 @@ def layerProblems(layer, s):
 						"(%d, %d)" % tuple(round(v) for v in cubicPoint(*(pts + [t]))) for t in ts))
 
 			if s["uneven"] or s["inflection"]:
-				t = tensions(*(pts + [math.radians(s["minTurn"])]))
+				minTurn = s["minTurn"] if s["useMinTurn"] else 0.0
+				t = tensions(*(pts + [math.radians(minTurn)]))
 				if t is not None:
 					uneven, close, ratio = judge(t[0], t[1], s["ratio"], s["tension"])
 					uneven = uneven and s["uneven"]
@@ -355,24 +356,10 @@ class FindUnevenHandles(object):
 		# minimum turn: only for uneven / near inflection. Not for missing inflections:
 		# an S-curve's start and end tangents are often nearly parallel, so its "turn"
 		# is small by nature and the filter would hide most real inflections.
-		turnLabel = Label(text="Uneven / near inflection: ignore curves turning less than")
-		w.add(turnLabel)
-		turn = NSTextField.textFieldWithString_("%g" % pref("minTurn", 10))
-		turn.setTranslatesAutoresizingMaskIntoConstraints_(False)
-		self.hug(turn)
-		w.add(turn)
-		autoLayout(turn.topAnchor(), settings.bottom, 8)
-		autoLayout(turn.widthAnchor(), None, 36)
-		autoLayout(turnLabel.left, w.left, 16)
-		autoLayout(turnLabel.centerYAnchor(), turn.centerYAnchor(), 0)
-		autoLayout(turn.leadingAnchor(), turnLabel.right, 6)
-		degree = Label(text="°")
-		w.add(degree)
-		autoLayout(degree.left, turn.trailingAnchor(), 3)
-		autoLayout(degree.centerYAnchor(), turn.centerYAnchor(), 0)
-		turnLabel.setToolTip_("Nearly straight curves can't be balanced on the unit grid: a 1-unit handle move flips the tensions.")
-		self.fields["minTurn"] = (turn, 10)
-		box = self.checkbox("Selected glyphs only", "selected", False, turn.bottomAnchor(), gap=8)
+		box = self.checkbox("Uneven / near inflection: ignore curves turning less than", "useMinTurn", True, settings.bottom, gap=8)
+		self.inlineField(box, None, "minTurn", 10, "°")
+		box.setToolTip_("Nearly straight curves can't be balanced on the unit grid: a 1-unit handle move flips the tensions. Untick for a run that ignores nothing.")
+		box = self.checkbox("Selected glyphs only", "selected", False, box.bottomAnchor())
 		box = self.checkbox("Select flagged handles (ready for CurveEQ Balance)", "select", True, box.bottomAnchor())
 		box = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, box.bottomAnchor())
 
@@ -435,8 +422,9 @@ class FindUnevenHandles(object):
 		self.tab = showInTab(font, tab, layers)
 
 		Glyphs.clearLog()
-		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, turning ≥ %g°)" % (
-			font.familyName, s["ratio"], s["tension"], s["minTurn"]))
+		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, %s)" % (
+			font.familyName, s["ratio"], s["tension"],
+			"curves turning ≥ %g°" % s["minTurn"] if s["useMinTurn"] else "nearly straight curves included"))
 		print("\n".join(log) if log else "No uneven handles.")
 		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
 		self.status.setStringValue_("%s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
