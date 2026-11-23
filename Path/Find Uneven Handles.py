@@ -11,6 +11,8 @@ and shows the glyphs in a tab:
 Both kinds tend to make bumps when converted to TrueType curves.
 Only curves CurveEQ Balance can work on are checked: both handles on the same side of
 the curve and handle directions at least 45° apart (S-curves are skipped).
+Nearly straight curves (turning less than the minimum angle, default 10°) are skipped:
+on them the tensions swing wildly with 1-unit handle moves, so they can't be balanced.
 A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
 so fixed glyphs drop out. With "Select uneven handles" on, the handles of the flagged
 curves are selected in every layer, so CurveEQ Balance can be run right away.
@@ -40,7 +42,7 @@ MIN_ANGLE = math.radians(45)  # same condition as CurveEQ Balance
 
 # ---------- geometry ----------
 
-def tensions(p0, p1, p2, p3):
+def tensions(p0, p1, p2, p3, minTurn=0.0):
 	"""Handle lengths as a fraction of the way to the handle-line intersection.
 	Returns (t0, t3) or None when CurveEQ Balance would not touch the curve."""
 	h0 = (p1[0] - p0[0], p1[1] - p0[1])
@@ -57,6 +59,10 @@ def tensions(p0, p1, p2, p3):
 	angle = abs(math.atan2(d0[1], d0[0]) - math.atan2(d3[1], d3[0]))
 	angle = min(angle, 2 * math.pi - angle)
 	if angle < MIN_ANGLE:
+		return None
+
+	# how much the curve turns: angle between start and end tangent (180° - handle angle)
+	if math.pi - angle < minTurn:
 		return None
 
 	# both handles on the same side of the chord p0-p3 (S-curves are skipped)
@@ -105,7 +111,7 @@ def layerProblems(layer, s):
 			pts = [(n.position.x, n.position.y) for n in (p0n, p1n, p2n, node)]
 			if math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]) < s["minLength"]:
 				continue
-			t = tensions(*pts)
+			t = tensions(*(pts + [math.radians(s["minTurn"])]))
 			if t is None:
 				continue
 			uneven, inflection, ratio = judge(t[0], t[1], s["ratio"], s["tension"])
@@ -258,7 +264,7 @@ class FindUnevenHandles(object):
 		return field.bottomAnchor()
 
 	def build(self):
-		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 380))
+		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 410))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
 		self.window = w
@@ -278,6 +284,7 @@ class FindUnevenHandles(object):
 		below = self.checkbox("Close to an inflection", "inflection", True, below)
 		below = self.field("    a handle reaches", "tension", 0.9, "of the way to the crossing", below)
 		below = self.field("Ignore curves shorter than", "minLength", 20, "units", below)
+		below = self.field("Ignore curves turning less than", "minTurn", 10, "°", below)
 		below = self.checkbox("Selected glyphs only", "selected", False, below)
 		below = self.checkbox("Exporting glyphs only", "exporting", True, below)
 		below = self.checkbox("Select uneven handles (ready for CurveEQ Balance)", "select", True, below)
@@ -304,6 +311,7 @@ class FindUnevenHandles(object):
 		s["ratio"] = number(self.fields["ratio"][0], 2.0, 1.0)
 		s["tension"] = number(self.fields["tension"][0], 0.9, 0.0)
 		s["minLength"] = number(self.fields["minLength"][0], 20, 0.0)
+		s["minTurn"] = number(self.fields["minTurn"][0], 10, 0.0)
 		for key, value in s.items():
 			Glyphs.defaults[PREFIX + key] = value
 		return s
@@ -339,8 +347,8 @@ class FindUnevenHandles(object):
 		self.tab = showInTab(font, tab, layers)
 
 		Glyphs.clearLog()
-		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, curves ≥ %g units)" % (
-			font.familyName, s["ratio"], s["tension"], s["minLength"]))
+		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, curves ≥ %g units, turning ≥ %g°)" % (
+			font.familyName, s["ratio"], s["tension"], s["minLength"], s["minTurn"]))
 		print("\n".join(log) if log else "No uneven handles.")
 		self.status.setStringValue_("%s: %d uneven, %d close to an inflection (%.1f s)" % (
 			time.strftime("%H:%M:%S"), len(uGlyphs), len(iGlyphs), time.time() - start))
