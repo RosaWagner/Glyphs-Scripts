@@ -1,0 +1,324 @@
+# MenuTitle: Find Uneven Handles
+# -*- coding: utf-8 -*-
+from __future__ import division, print_function, unicode_literals
+__doc__ = """
+Finds curves with obviously uneven handles, the ones CurveEQ Balance would even out,
+and shows the glyphs in a tab:
+- line "uneven:": one handle is much longer than the other, relative to the triangle
+  the handles form (tension ratio above the threshold, or one handle retracted)
+- line "inflection:": a handle reaches (almost) to the point where the two handle lines
+  cross, so the curve is close to getting an inflection
+Both kinds tend to make bumps when converted to TrueType curves.
+Only curves CurveEQ Balance can work on are checked: both handles on the same side of
+the curve and handle directions at least 45° apart (S-curves are skipped).
+A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
+so fixed glyphs drop out. With "Select uneven handles" on, the handles of the flagged
+curves are selected in every layer, so CurveEQ Balance can be run right away.
+Checks master and brace/bracket layers (paths only, components are skipped).
+Details (layer, curve, tensions) go to the Macro window, which stays closed.
+"""
+
+import math
+import time
+import builtins
+from GlyphsApp import Glyphs
+from GlyphsApp.UI import Panel, Label, Button, autoLayout
+from AppKit import NSButton, NSTextField, NSMakeRect, NSFont, NSControlSizeSmall, NSLayoutRelationGreaterThanOrEqual
+
+try:
+	from GlyphsApp import GSCURVE, GSOFFCURVE
+except ImportError:
+	GSCURVE, GSOFFCURVE = "curve", "offcurve"
+
+PREFIX = "com.klim.FindUnevenHandles."
+LABEL_U = "uneven: "
+LABEL_I = "inflection: "
+LABEL_NONE = "no uneven handles"
+MIN_ANGLE = math.radians(45)  # same condition as CurveEQ Balance
+
+
+# ---------- geometry ----------
+
+def tensions(p0, p1, p2, p3):
+	"""Handle lengths as a fraction of the way to the handle-line intersection.
+	Returns (t0, t3) or None when CurveEQ Balance would not touch the curve."""
+	h0 = (p1[0] - p0[0], p1[1] - p0[1])
+	h3 = (p2[0] - p3[0], p2[1] - p3[1])
+	len0 = math.hypot(*h0)
+	len3 = math.hypot(*h3)
+	if len0 == 0 and len3 == 0:
+		return None
+	# a retracted handle takes the direction towards the other handle (as CurveEQ does)
+	d0 = h0 if len0 else (p2[0] - p0[0], p2[1] - p0[1])
+	d3 = h3 if len3 else (p1[0] - p3[0], p1[1] - p3[1])
+
+	# handle directions must be at least 45° apart
+	angle = abs(math.atan2(d0[1], d0[0]) - math.atan2(d3[1], d3[0]))
+	angle = min(angle, 2 * math.pi - angle)
+	if angle < MIN_ANGLE:
+		return None
+
+	# both handles on the same side of the chord p0-p3 (S-curves are skipped)
+	chord = (p3[0] - p0[0], p3[1] - p0[1])
+	side0 = chord[0] * (p1[1] - p0[1]) - chord[1] * (p1[0] - p0[0])
+	side3 = chord[0] * (p2[1] - p0[1]) - chord[1] * (p2[0] - p0[0])
+	if len0 and len3 and side0 * side3 <= 0:
+		return None
+
+	# intersection p0 + s*d0 = p3 + u*d3
+	cross = d0[0] * d3[1] - d0[1] * d3[0]
+	if abs(cross) < 1e-9:
+		return None
+	s = ((p3[0] - p0[0]) * d3[1] - (p3[1] - p0[1]) * d3[0]) / cross
+	u = ((p3[0] - p0[0]) * d0[1] - (p3[1] - p0[1]) * d0[0]) / cross
+	if s <= 0 or u <= 0:
+		return None
+	side0Length = s * math.hypot(*d0)
+	side3Length = u * math.hypot(*d3)
+	return len0 / side0Length, len3 / side3Length
+
+
+def judge(t0, t3, ratioLimit, tensionLimit):
+	"""(uneven?, inflection?, ratio)"""
+	low, high = min(t0, t3), max(t0, t3)
+	if low == 0:
+		# retracted handle: the other handle defines the crossing (tension 1 by definition)
+		return True, False, float("inf")
+	ratio = high / low
+	return ratio >= ratioLimit, high >= tensionLimit, ratio
+
+
+def layerProblems(layer, s):
+	"""[(kind, offcurve nodes, description)] for one layer."""
+	problems = []
+	for path in layer.paths:
+		nodes = list(path.nodes)
+		for i, node in enumerate(nodes):
+			if node.type != GSCURVE:
+				continue
+			if not path.closed and i < 3:
+				continue
+			p0n, p1n, p2n = nodes[i - 3], nodes[i - 2], nodes[i - 1]
+			if p1n.type != GSOFFCURVE or p2n.type != GSOFFCURVE:
+				continue
+			pts = [(n.position.x, n.position.y) for n in (p0n, p1n, p2n, node)]
+			if math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]) < s["minLength"]:
+				continue
+			t = tensions(*pts)
+			if t is None:
+				continue
+			uneven, inflection, ratio = judge(t[0], t[1], s["ratio"], s["tension"])
+			uneven = uneven and s["uneven"]
+			inflection = inflection and s["inflection"]
+			if not (uneven or inflection):
+				continue
+			desc = "(%d, %d)→(%d, %d) tensions %.2f / %.2f, ratio %s" % (
+				round(pts[0][0]), round(pts[0][1]), round(pts[3][0]), round(pts[3][1]),
+				t[0], t[1], "∞ (retracted handle)" if ratio == float("inf") else "%.2f" % ratio)
+			kinds = [k for k, on in (("uneven", uneven), ("inflection", inflection)) if on]
+			problems.append((kinds, (p1n, p2n), desc))
+	return problems
+
+
+def scanFont(font, s):
+	if s["selected"]:
+		glyphs = []
+		for layer in font.selectedLayers or []:
+			if layer and layer.parent and layer.parent not in glyphs:
+				glyphs.append(layer.parent)
+	else:
+		glyphs = list(font.glyphs)
+	uGlyphs, iGlyphs, log, selections = [], [], [], []
+	for glyph in glyphs:
+		if s["exporting"] and not glyph.export:
+			continue
+		foundU = foundI = False
+		for layer in glyph.layers:
+			if not (layer.isMasterLayer or layer.isSpecialLayer) or not layer.paths:
+				continue
+			problems = layerProblems(layer, s)
+			if not problems:
+				continue
+			handles = []
+			for kinds, offcurves, desc in problems:
+				log.append("%-20s %-24s %-18s %s" % (glyph.name, layer.name, "+".join(kinds), desc))
+				handles.extend(offcurves)
+				foundU = foundU or "uneven" in kinds
+				foundI = foundI or "inflection" in kinds
+			selections.append((layer, handles))
+		if foundU:
+			uGlyphs.append(glyph)
+		if foundI:
+			iGlyphs.append(glyph)
+	return uGlyphs, iGlyphs, log, selections
+
+
+def tabText(uGlyphs, iGlyphs):
+	lines = []
+	if uGlyphs:
+		lines.append(LABEL_U + "".join("/" + g.name for g in uGlyphs))
+	if iGlyphs:
+		lines.append(LABEL_I + "".join("/" + g.name for g in iGlyphs))
+	return "\n\n".join(lines) if lines else LABEL_NONE
+
+
+def isResultTab(tab):
+	try:
+		text = tab.text or ""
+	except Exception:
+		return False
+	return text.startswith(LABEL_U.strip()) or text.startswith(LABEL_I.strip()) or text.startswith(LABEL_NONE)
+
+
+# ---------- panel ----------
+
+def pref(key, default):
+	value = Glyphs.defaults[PREFIX + key]
+	return default if value is None else value
+
+
+def number(field, default, minimum):
+	try:
+		return max(minimum, float(field.stringValue().replace(",", ".")))
+	except ValueError:
+		return default
+
+
+class FindUnevenHandles(object):
+
+	def __init__(self):
+		self.tab = None
+		self.build()
+		self.update(None)
+
+	def checkbox(self, title, key, default, above):
+		box = NSButton.checkboxWithTitle_target_action_(title, None, None)
+		box.setTranslatesAutoresizingMaskIntoConstraints_(False)
+		box.setState_(1 if pref(key, default) else 0)
+		self.window.add(box)
+		autoLayout(box.topAnchor(), above, 8)
+		autoLayout(box.leadingAnchor(), self.window.left, 16)
+		self.boxes[key] = box
+		return box.bottomAnchor()
+
+	def field(self, before, key, default, after, above):
+		w = self.window
+		label = Label(text=before)
+		field = NSTextField.textFieldWithString_("%g" % pref(key, default))
+		field.setTranslatesAutoresizingMaskIntoConstraints_(False)
+		w.add(label)
+		w.add(field)
+		autoLayout(field.topAnchor(), above, 8)
+		autoLayout(field.widthAnchor(), None, 48)
+		autoLayout(label.left, w.left, 16)
+		autoLayout(label.top, field.topAnchor(), 3)
+		autoLayout(field.leadingAnchor(), label.right, 6)
+		if after:
+			unit = Label(text=after)
+			w.add(unit)
+			autoLayout(unit.left, field.trailingAnchor(), 6)
+			autoLayout(unit.top, field.topAnchor(), 3)
+		self.fields[key] = (field, default)
+		return field.bottomAnchor()
+
+	def build(self):
+		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 400, 380))
+		w.setHidesOnDeactivate_(False)
+		w.setFloatingPanel_(True)
+		self.window = w
+		self.boxes = {}
+		self.fields = {}
+		autoLayout(w.contentView().widthAnchor(), None, 380, relation=NSLayoutRelationGreaterThanOrEqual)
+
+		title = Label(text="Look for")
+		title.setFont_(NSFont.boldSystemFontOfSize_(12))
+		w.add(title)
+		autoLayout(title.top, w.top, 14)
+		autoLayout(title.left, w.left, 16)
+
+		below = title.bottom
+		below = self.checkbox("Uneven handles", "uneven", True, below)
+		below = self.field("    longer handle tension at least", "ratio", 2.0, "× the shorter", below)
+		below = self.checkbox("Close to an inflection", "inflection", True, below)
+		below = self.field("    a handle reaches", "tension", 0.9, "of the way to the crossing", below)
+		below = self.field("Ignore curves shorter than", "minLength", 20, "units", below)
+		below = self.checkbox("Selected glyphs only", "selected", False, below)
+		below = self.checkbox("Exporting glyphs only", "exporting", True, below)
+		below = self.checkbox("Select uneven handles (ready for CurveEQ Balance)", "select", True, below)
+		below = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, below)
+
+		self.status = Label(text="", wrapps=True, sizeStyle=NSControlSizeSmall)
+		w.add(self.status)
+		autoLayout(self.status.top, below, 12)
+		autoLayout(self.status.left, w.left, 16)
+		autoLayout(self.status.right, w.right, -16)
+
+		self.button = Button("Update", callback=self.update)
+		self.button.setKeyEquivalent_("\r")
+		w.add(self.button)
+		autoLayout(self.button.top, self.status.bottom, 12)
+		autoLayout(self.button.right, w.right, -16)
+		autoLayout(self.button.bottom, w.bottom, -14)
+
+		w.open()
+		w.makeKeyWindow()
+
+	def settings(self):
+		s = dict((key, bool(box.state())) for key, box in self.boxes.items())
+		s["ratio"] = number(self.fields["ratio"][0], 2.0, 1.0)
+		s["tension"] = number(self.fields["tension"][0], 0.9, 0.0)
+		s["minLength"] = number(self.fields["minLength"][0], 20, 0.0)
+		for key, value in s.items():
+			Glyphs.defaults[PREFIX + key] = value
+		return s
+
+	def resultTab(self, font):
+		"""The tab from the previous run if still open, else any open tab this script filled."""
+		tabs = list(font.tabs)
+		if self.tab is not None and self.tab in tabs:
+			return self.tab
+		for tab in tabs:
+			if isResultTab(tab):
+				return tab
+		return None
+
+	def update(self, sender):
+		font = Glyphs.font
+		if font is None:
+			self.status.setStringValue_("No font open.")
+			return
+		s = self.settings()
+		if not (s["uneven"] or s["inflection"]):
+			self.status.setStringValue_("Tick uneven handles and/or close to an inflection.")
+			return
+		start = time.time()
+		uGlyphs, iGlyphs, log, selections = scanFont(font, s)
+
+		if s["select"]:
+			for layer, handles in selections:
+				layer.selection = handles
+
+		text = tabText(uGlyphs, iGlyphs)
+		tab = self.resultTab(font) if s["reuse"] else None
+		if tab is not None:
+			tab.text = text
+			font.currentTab = tab
+		else:
+			tab = font.newTab(text)
+		self.tab = tab
+
+		Glyphs.clearLog()
+		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, curves ≥ %g units)" % (
+			font.familyName, s["ratio"], s["tension"], s["minLength"]))
+		print("\n".join(log) if log else "No uneven handles.")
+		self.status.setStringValue_("%s: %d uneven, %d close to an inflection (%.1f s)" % (
+			time.strftime("%H:%M:%S"), len(uGlyphs), len(iGlyphs), time.time() - start))
+
+
+# a panel left open by a previous run: just refresh it, otherwise open a new one
+previous = getattr(builtins, "_klimFindUnevenHandles", None)
+if previous is not None and previous.window.isVisible():
+	previous.window.makeKeyAndOrderFront_(None)
+	previous.update(None)
+else:
+	builtins._klimFindUnevenHandles = FindUnevenHandles()
