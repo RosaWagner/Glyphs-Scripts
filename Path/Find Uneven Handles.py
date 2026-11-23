@@ -14,14 +14,15 @@ the curve and handle directions at least 45° apart (S-curves are skipped).
 A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
 so fixed glyphs drop out. With "Select uneven handles" on, the handles of the flagged
 curves are selected in every layer, so CurveEQ Balance can be run right away.
-Checks master and brace/bracket layers (paths only, components are skipped).
+Checks master and brace/bracket layers (paths only, components are skipped); each glyph
+is shown in the master (or brace/bracket layer) where the uneven handles are.
 Details (layer, curve, tensions) go to the Macro window, which stays closed.
 """
 
 import math
 import time
 import builtins
-from GlyphsApp import Glyphs
+from GlyphsApp import Glyphs, GSControlLayer
 from GlyphsApp.UI import Panel, Label, Button, autoLayout
 from AppKit import NSButton, NSTextField, NSMakeRect, NSFont, NSControlSizeSmall, NSLayoutRelationGreaterThanOrEqual
 
@@ -128,7 +129,7 @@ def scanFont(font, s):
 				glyphs.append(layer.parent)
 	else:
 		glyphs = list(font.glyphs)
-	uGlyphs, iGlyphs, log, selections = [], [], [], []
+	uGlyphs, iGlyphs, uLayers, iLayers, log, selections = [], [], [], [], [], []
 	for glyph in glyphs:
 		if s["exporting"] and not glyph.export:
 			continue
@@ -140,26 +141,61 @@ def scanFont(font, s):
 			if not problems:
 				continue
 			handles = []
+			kindsHere = set()
 			for kinds, offcurves, desc in problems:
 				log.append("%-20s %-24s %-18s %s" % (glyph.name, layer.name, "+".join(kinds), desc))
 				handles.extend(offcurves)
+				kindsHere.update(kinds)
 				foundU = foundU or "uneven" in kinds
 				foundI = foundI or "inflection" in kinds
 			selections.append((layer, handles))
+			if "uneven" in kindsHere:
+				uLayers.append(layer)
+			if "inflection" in kindsHere:
+				iLayers.append(layer)
 		if foundU:
 			uGlyphs.append(glyph)
 		if foundI:
 			iGlyphs.append(glyph)
-	return uGlyphs, iGlyphs, log, selections
+	return uGlyphs, iGlyphs, uLayers, iLayers, log, selections
 
 
-def tabText(uGlyphs, iGlyphs):
-	lines = []
-	if uGlyphs:
-		lines.append(LABEL_U + "".join("/" + g.name for g in uGlyphs))
-	if iGlyphs:
-		lines.append(LABEL_I + "".join("/" + g.name for g in iGlyphs))
-	return "\n\n".join(lines) if lines else LABEL_NONE
+def charLayers(font, text, masterId):
+	"""Layers of the current master for a plain-text label."""
+	layers = []
+	for ch in text:
+		glyph = None
+		try:
+			glyph = font.glyphForUnicode_("%04X" % ord(ch))
+		except Exception:
+			pass
+		if glyph is None:
+			glyph = font.glyphs[ch]
+		if glyph is not None:
+			layers.append(glyph.layers[masterId])
+	return layers
+
+
+def tabLayers(font, lines, emptyLabel):
+	"""lines: [(label, [layers])]. Each problem glyph is shown in the master
+	(or brace/bracket layer) where the problem is, once per affected layer."""
+	masterId = font.selectedFontMaster.id
+	layers = []
+	for label, lineLayers in lines:
+		if not lineLayers:
+			continue
+		if layers:
+			layers += [GSControlLayer.newline(), GSControlLayer.newline()]
+		layers += charLayers(font, label, masterId) + lineLayers
+	return layers or charLayers(font, emptyLabel, masterId)
+
+
+def showInTab(font, tab, layers):
+	if tab is None:
+		tab = font.newTab()
+	tab.layers = layers
+	font.currentTab = tab
+	return tab
 
 
 def isResultTab(tab):
@@ -292,20 +328,15 @@ class FindUnevenHandles(object):
 			self.status.setStringValue_("Tick uneven handles and/or close to an inflection.")
 			return
 		start = time.time()
-		uGlyphs, iGlyphs, log, selections = scanFont(font, s)
+		uGlyphs, iGlyphs, uLayers, iLayers, log, selections = scanFont(font, s)
 
 		if s["select"]:
 			for layer, handles in selections:
 				layer.selection = handles
 
-		text = tabText(uGlyphs, iGlyphs)
+		layers = tabLayers(font, [(LABEL_U, uLayers), (LABEL_I, iLayers)], LABEL_NONE)
 		tab = self.resultTab(font) if s["reuse"] else None
-		if tab is not None:
-			tab.text = text
-			font.currentTab = tab
-		else:
-			tab = font.newTab(text)
-		self.tab = tab
+		self.tab = showInTab(font, tab, layers)
 
 		Glyphs.clearLog()
 		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, curves ≥ %g units)" % (

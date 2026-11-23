@@ -8,13 +8,14 @@ Finds curves that run past an extremum without a node on it and shows the glyphs
 A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
 so fixed glyphs drop out (untick "Reuse tab" to get a new tab each time).
 Checks master and brace/bracket layers (paths only, components are skipped).
+Each glyph is shown in the master (or brace/bracket layer) where the extreme is missing.
 Details (master, position, bulge) go to the Macro window.
 """
 
 import math
 import time
 import builtins
-from GlyphsApp import Glyphs
+from GlyphsApp import Glyphs, GSControlLayer
 from GlyphsApp.UI import Panel, Label, Button, autoLayout
 from AppKit import NSButton, NSTextField, NSMakeRect, NSFont, NSControlSizeSmall, NSLayoutRelationGreaterThanOrEqual
 
@@ -101,7 +102,7 @@ def scanFont(font, settings):
 				glyphs.append(layer.parent)
 	else:
 		glyphs = list(font.glyphs)
-	vGlyphs, hGlyphs, log = [], [], []
+	vGlyphs, hGlyphs, vLayers, hLayers, log = [], [], [], [], []
 	for glyph in glyphs:
 		if settings["exporting"] and not glyph.export:
 			continue
@@ -118,22 +119,55 @@ def scanFont(font, settings):
 			for kind, hits in (("vertical", v), ("horizontal", h)):
 				for x, y, bulge in hits:
 					log.append("%-20s %-24s %-10s at (%d, %d), bulge %.1f" % (glyph.name, layer.name, kind, round(x), round(y), bulge))
+			if v:
+				vLayers.append(layer)
+			if h:
+				hLayers.append(layer)
 			foundV = foundV or bool(v)
 			foundH = foundH or bool(h)
 		if foundV:
 			vGlyphs.append(glyph)
 		if foundH:
 			hGlyphs.append(glyph)
-	return vGlyphs, hGlyphs, log
+	return vGlyphs, hGlyphs, vLayers, hLayers, log
 
 
-def tabText(vGlyphs, hGlyphs):
-	lines = []
-	if vGlyphs:
-		lines.append(LABEL_V + "".join("/" + g.name for g in vGlyphs))
-	if hGlyphs:
-		lines.append(LABEL_H + "".join("/" + g.name for g in hGlyphs))
-	return "\n\n".join(lines) if lines else LABEL_NONE
+def charLayers(font, text, masterId):
+	"""Layers of the current master for a plain-text label."""
+	layers = []
+	for ch in text:
+		glyph = None
+		try:
+			glyph = font.glyphForUnicode_("%04X" % ord(ch))
+		except Exception:
+			pass
+		if glyph is None:
+			glyph = font.glyphs[ch]
+		if glyph is not None:
+			layers.append(glyph.layers[masterId])
+	return layers
+
+
+def tabLayers(font, lines, emptyLabel):
+	"""lines: [(label, [layers])]. Each problem glyph is shown in the master
+	(or brace/bracket layer) where the problem is, once per affected layer."""
+	masterId = font.selectedFontMaster.id
+	layers = []
+	for label, lineLayers in lines:
+		if not lineLayers:
+			continue
+		if layers:
+			layers += [GSControlLayer.newline(), GSControlLayer.newline()]
+		layers += charLayers(font, label, masterId) + lineLayers
+	return layers or charLayers(font, emptyLabel, masterId)
+
+
+def showInTab(font, tab, layers):
+	if tab is None:
+		tab = font.newTab()
+	tab.layers = layers
+	font.currentTab = tab
+	return tab
 
 
 def isResultTab(tab):
@@ -251,16 +285,11 @@ class FindMissingExtremes(object):
 			self.status.setStringValue_("Tick vertical and/or horizontal.")
 			return
 		start = time.time()
-		vGlyphs, hGlyphs, log = scanFont(font, s)
-		text = tabText(vGlyphs, hGlyphs)
+		vGlyphs, hGlyphs, vLayers, hLayers, log = scanFont(font, s)
+		layers = tabLayers(font, [(LABEL_V, vLayers), (LABEL_H, hLayers)], LABEL_NONE)
 
 		tab = self.resultTab(font) if s["reuse"] else None
-		if tab is not None:
-			tab.text = text
-			font.currentTab = tab
-		else:
-			tab = font.newTab(text)
-		self.tab = tab
+		self.tab = showInTab(font, tab, layers)
 
 		Glyphs.clearLog()
 		print("Find Missing Extremes — %s (tolerance %g)" % (font.familyName, s["tolerance"]))
