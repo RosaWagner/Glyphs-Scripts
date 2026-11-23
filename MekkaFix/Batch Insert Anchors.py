@@ -1,0 +1,217 @@
+# MenuTitle: Batch Insert Anchor
+# -*- coding: utf-8 -*-
+from __future__ import division, print_function, unicode_literals
+__doc__ = """
+Insert an anchor in all selected glyphs, on all layers, and pick the approximate spot.
+"""
+
+import vanilla
+import math
+from Foundation import NSPoint
+from GlyphsApp import Glyphs, GSAnchor
+from mekkablue import mekkaObject
+
+xPositions = ("Center of Width", "LSB", "RSB", "BBox Left Edge", "BBox Horizontal Center", "BBox Right Edge")
+yPositions = ("Baseline", "x-Height", "Smallcap Height", "Cap Height", "Ascender", "Shoulder Height", "Descender", "BBox Top", "BBox Center", "BBox Bottom")
+
+
+class BatchInsertAnchor(mekkaObject):
+	prefDict = {
+		"anchorName": "top",
+		"xPos": 0,
+		"yPos": 0,
+		"replaceExisting": 0,
+	}
+
+	def __init__(self):
+		# Window 'self.w':
+		windowWidth = 300
+		windowHeight = 160
+		self.w = vanilla.FloatingWindow(
+			(windowWidth, windowHeight),  # default window size
+			"Batch Insert Anchor",  # window title
+			autosaveName=self.domain("mainwindow")  # stores last window position and size
+		)
+
+		# UI elements:
+		linePos, inset, lineHeight = 12, 15, 22
+		self.w.descriptionText = vanilla.TextBox((inset, linePos, -inset, 14), "In selected glyphs, insert this anchor on all layers", sizeStyle='small', selectable=True)
+		linePos += lineHeight
+		tab = 80
+		self.w.anchorNameText = vanilla.TextBox((inset, linePos, 90, 14), "Anchor Name", sizeStyle='small', selectable=True)
+		self.w.anchorName = vanilla.EditText((inset + tab, linePos - 2, -inset, 19), "_connect", callback=self.SavePreferences, sizeStyle='small')
+		self.w.anchorName.setToolTip("Name of the anchor that will be inserted.")
+		linePos += lineHeight
+
+		self.w.xPosText = vanilla.TextBox((inset, linePos, 90, 14), "H Position", sizeStyle='small', selectable=True)
+		self.w.xPos = vanilla.PopUpButton((inset + tab, linePos - 2, -inset, 19), xPositions, sizeStyle='small', callback=self.SavePreferences)
+
+		# vanilla legacy support
+		try:
+			self.w.xPos.setToolTip("The x coordinate of the anchor.")
+		except:
+			self.w.xPos.setToolTip("The x coordinate of the anchor.")
+		linePos += lineHeight
+
+		self.w.yPosText = vanilla.TextBox((inset, linePos + 2, 90, 14), "V Position", sizeStyle='small', selectable=True)
+		self.w.yPos = vanilla.PopUpButton((inset + tab, linePos - 2, -inset, 19), yPositions, sizeStyle='small', callback=self.SavePreferences)
+
+		# vanilla legacy support
+		try:
+			self.w.yPos.setToolTip("The y coordinate of the anchor.")
+		except:
+			self.w.yPos.setToolTip("The y coordinate of the anchor.")
+
+		linePos += lineHeight
+
+		self.w.replaceExisting = vanilla.CheckBox((inset + 2, linePos, -inset, 20), "Replace Existing Anchors with Same Name", value=True, callback=self.SavePreferences, sizeStyle='small')
+		self.w.replaceExisting.setToolTip("If enabled, will delete anchors that have the same name of the one you are adding, before it is added again at the specified spot. If disabled, the script will skip layers that already have an anchor of the same name.")
+		linePos += lineHeight
+
+		# Run Button:
+		self.w.runButton = vanilla.Button((-80 - inset, -20 - inset, -inset, -inset), "Insert", callback=self.BatchInsertAnchorMain)
+		self.w.setDefaultButton(self.w.runButton)
+
+		# Load Settings:
+		self.LoadPreferences()
+
+		# Open window and focus on it:
+		self.w.open()
+		self.w.makeKey()
+
+	def associatedMaster(self, thisLayer):
+		for attributeName in ("associatedFontMaster", "master"):
+			master = getattr(thisLayer, attributeName, None)
+			if callable(master):
+				master = master()
+			if master:
+				return master
+
+		thisGlyph = getattr(thisLayer, "parent", None)
+		thisFont = getattr(thisGlyph, "parent", None)
+		masterID = getattr(thisLayer, "associatedMasterId", None)
+		if thisFont and masterID:
+			for master in thisFont.masters:
+				if master.id == masterID:
+					return master
+
+		return None
+
+	def italicizedPosition(self, thisLayer, x, y):
+		master = self.associatedMaster(thisLayer)
+		if not master:
+			return NSPoint(x, y)
+
+		italicAngle = float(getattr(master, "italicAngle", 0.0) or 0.0)
+		if not italicAngle:
+			return NSPoint(x, y)
+
+		slantHeight = (getattr(master, "xHeight", 0.0) or 0.0) * 0.5
+
+		italicOffset = math.tan(math.radians(italicAngle)) * (y - float(slantHeight))
+		return NSPoint(x + italicOffset, y)
+
+	def italicOffset(self, thisLayer, y, referenceY):
+		master = self.associatedMaster(thisLayer)
+		if not master:
+			return 0.0
+
+		italicAngle = float(getattr(master, "italicAngle", 0.0) or 0.0)
+		if not italicAngle:
+			return 0.0
+
+		return math.tan(math.radians(italicAngle)) * (y - float(referenceY))
+
+	def positionForAnchor(self, thisLayer, x, y, xPos):
+		# Keep bbox-based x on the same italic centerline as the chosen y position.
+		if xPos in (3, 4, 5):
+			boundsCenterY = thisLayer.bounds.origin.y + thisLayer.bounds.size.height / 2.0
+			x += self.italicOffset(thisLayer, y, boundsCenterY)
+			return NSPoint(x, y)
+		return self.italicizedPosition(thisLayer, x, y)
+
+	def BatchInsertAnchorMain(self, sender):
+		try:
+			# update settings to the latest user input:
+			self.SavePreferences()
+
+			thisFont = Glyphs.font  # frontmost font
+			print("Batch Insert Anchor Report for %s" % thisFont.familyName)
+			print(thisFont.filepath)
+			print()
+
+			anchorName = self.pref("anchorName")
+			xPos = self.pref("xPos")
+			yPos = self.pref("yPos")
+			replaceExisting = self.pref("replaceExisting")
+
+			selectedLayers = thisFont.selectedLayers
+			selectedGlyphNames = list(set([layer.parent.name for layer in selectedLayers if layer.parent]))
+
+			print("Inserting anchor '%s' at %s and %s in %i glyphs...\n" % (
+				anchorName,
+				xPositions[xPos],
+				yPositions[yPos],
+				len(selectedGlyphNames),
+			))
+
+			for glyphName in selectedGlyphNames:
+				print("🔠 %s" % glyphName)
+				glyph = thisFont.glyphs[glyphName]
+				if not glyph:
+					print("⛔️ Error: could not find glyph %s. Skipping.\n" % glyphName)
+				else:
+					for thisLayer in glyph.layers:
+						if replaceExisting or not thisLayer.anchors[anchorName]:
+							if xPos == 0:
+								x = thisLayer.width / 2.0
+							elif xPos == 1:  # "LSB"
+								x = 0.0
+							elif xPos == 2:  # "RSB"
+								x = thisLayer.width
+							elif xPos == 3:  # "BBox Left Edge"
+								x = thisLayer.bounds.origin.x
+							elif xPos == 4:  # "BBox Horizontal Center"
+								x = thisLayer.bounds.origin.x + thisLayer.bounds.size.width / 2.0
+							elif xPos == 5:  # "BBox Right Edge"
+								x = thisLayer.bounds.origin.x + thisLayer.bounds.size.width
+
+							if yPos == 0:  # "Baseline"
+								y = 0.0
+							if yPos == 1:  # "x-Height"
+								y = thisLayer.master.xHeight
+							if yPos == 2:  # "Smallcap Height"
+								y = thisLayer.master.customParameters["smallCapHeight"]
+								if not y:  # Fallback if not set:
+									y = thisLayer.master.xHeight
+							if yPos == 3:  # "Cap Height"
+								y = thisLayer.master.capHeight
+							if yPos == 4:  # "Ascender"
+								y = thisLayer.master.ascender
+							if yPos == 5:  # "Shoulder Height"
+								y = thisLayer.master.customParameters["shoulderHeight"]
+								if not y:  # Fallback if not set:
+									y = thisLayer.master.capHeight
+							if yPos == 6:  # "Descender"
+								y = thisLayer.master.descender
+							if yPos == 7:  # "BBox Top"
+								y = thisLayer.bounds.origin.y + thisLayer.bounds.size.height
+							if yPos == 8:  # "BBox Center"
+								y = thisLayer.bounds.origin.y + thisLayer.bounds.size.height / 2.0
+							if yPos == 9:  # "BBox Bottom"
+								y = thisLayer.bounds.origin.y
+
+							anchor = GSAnchor()
+							anchor.name = anchorName
+							anchor.position = self.positionForAnchor(thisLayer, x, y, xPos)
+							thisLayer.anchors.append(anchor)
+
+		except Exception as e:
+			# brings macro window to front and reports error:
+			Glyphs.showMacroWindow()
+			print(f"Batch Insert Anchor Error: {e}")
+			import traceback
+			print(traceback.format_exc())
+
+
+BatchInsertAnchor()
