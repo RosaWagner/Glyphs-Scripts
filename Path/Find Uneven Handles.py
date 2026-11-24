@@ -36,7 +36,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "2026.11.24"  # bump (date, .2 .3 … for more changes the same day) with every change
+VERSION = "0.9.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindUnevenHandles."
 KIND_UNEVEN = "uneven"
 KIND_CLOSE = "near inflection"

@@ -24,7 +24,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "2026.11.24"  # bump (date, .2 .3 … for more changes the same day) with every change
+VERSION = "0.4.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindMissingExtremes."
 LABEL_V = "vertical: "
 LABEL_H = "horizontal: "
