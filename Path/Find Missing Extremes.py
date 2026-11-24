@@ -24,6 +24,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
+VERSION = "2026.11.24"  # bump (date, .2 .3 … for more changes the same day) with every change
 PREFIX = "com.klim.FindMissingExtremes."
 LABEL_V = "vertical: "
 LABEL_H = "horizontal: "
@@ -198,6 +199,7 @@ def pref(key, default):
 class FindMissingExtremes(object):
 
 	def __init__(self):
+		self.version = VERSION
 		self.tab = None
 		self.build()
 		self.update(None)
@@ -213,7 +215,7 @@ class FindMissingExtremes(object):
 		return box.bottomAnchor()
 
 	def build(self):
-		w = Panel(title="Find Missing Extremes", frame=NSMakeRect(200, 200, 380, 320))
+		w = Panel(title="Find Missing Extremes %s" % VERSION, frame=NSMakeRect(200, 200, 380, 320))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
 		# only take keyboard focus when a text field is clicked, not for checkboxes / buttons
@@ -305,16 +307,22 @@ class FindMissingExtremes(object):
 		focusFont(font)
 
 		Glyphs.clearLog()
-		print("Find Missing Extremes — %s (tolerance %g)" % (font.familyName, s["tolerance"]))
+		print("Find Missing Extremes %s — %s (tolerance %g)" % (VERSION, font.familyName, s["tolerance"]))
 		print("\n".join(log) if log else "No missing extremes.")
-		self.status.setStringValue_("%s: %d vertical, %d horizontal glyphs (%.1f s)" % (
+		self.status.setStringValue_("v" + VERSION + " · %s: %d vertical, %d horizontal glyphs (%.1f s)" % (
 			time.strftime("%H:%M:%S"), len(vGlyphs), len(hGlyphs), time.time() - start))
 
 
 # a panel left open by a previous run: just refresh it, otherwise open a new one
 previous = getattr(builtins, "_klimFindMissingExtremes", None)
-if previous is not None and previous.window.isVisible():
+if previous is not None and previous.window.isVisible() and getattr(previous, "version", None) == VERSION:
 	previous.window.orderFront_(None)
 	previous.update(None)
 else:
+	# a panel from an older version of this script runs old code: replace it
+	if previous is not None:
+		try:
+			previous.window.close()
+		except Exception:
+			pass
 	builtins._klimFindMissingExtremes = FindMissingExtremes()

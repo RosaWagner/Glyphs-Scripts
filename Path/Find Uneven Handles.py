@@ -36,6 +36,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
+VERSION = "2026.11.24"  # bump (date, .2 .3 … for more changes the same day) with every change
 PREFIX = "com.klim.FindUnevenHandles."
 KIND_UNEVEN = "uneven"
 KIND_CLOSE = "near inflection"
@@ -286,6 +287,7 @@ def number(field, default, minimum):
 class FindUnevenHandles(object):
 
 	def __init__(self):
+		self.version = VERSION
 		self.tab = None
 		self.build()
 		self.update(None)
@@ -342,7 +344,7 @@ class FindUnevenHandles(object):
 		return label
 
 	def build(self):
-		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 420, 300))
+		w = Panel(title="Find Uneven Handles %s" % VERSION, frame=NSMakeRect(200, 200, 420, 300))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
 		# only take keyboard focus when a text field is clicked, not for checkboxes / buttons
@@ -435,18 +437,24 @@ class FindUnevenHandles(object):
 		focusFont(font)
 
 		Glyphs.clearLog()
-		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, %s)" % (
-			font.familyName, s["ratio"], s["tension"],
+		print("Find Uneven Handles %s — %s (ratio ≥ %g, tension ≥ %g, %s)" % (
+			VERSION, font.familyName, s["ratio"], s["tension"],
 			"curves turning ≥ %g°" % s["minTurn"] if s["useMinTurn"] else "nearly straight curves included"))
 		print("\n".join(log) if log else "No uneven handles.")
 		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
-		self.status.setStringValue_("%s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
+		self.status.setStringValue_("v" + VERSION + " · %s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
 
 
 # a panel left open by a previous run: just refresh it, otherwise open a new one
 previous = getattr(builtins, "_klimFindUnevenHandles", None)
-if previous is not None and previous.window.isVisible():
+if previous is not None and previous.window.isVisible() and getattr(previous, "version", None) == VERSION:
 	previous.window.orderFront_(None)
 	previous.update(None)
 else:
+	# a panel from an older version of this script runs old code: replace it
+	if previous is not None:
+		try:
+			previous.window.close()
+		except Exception:
+			pass
 	builtins._klimFindUnevenHandles = FindUnevenHandles()
