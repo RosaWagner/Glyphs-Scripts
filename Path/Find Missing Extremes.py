@@ -170,6 +170,16 @@ def showInTab(font, tab, layers):
 	return tab
 
 
+def focusFont(font):
+	"""Give keyboard focus back to the font window, so the panel never keeps it:
+	other scripts run by shortcut (e.g. CurveEQ Balance Handles) then act on the
+	edit view as usual."""
+	try:
+		font.parent.windowControllers()[0].window().makeKeyAndOrderFront_(None)
+	except Exception:
+		pass
+
+
 def isResultTab(tab):
 	try:
 		text = tab.text or ""
@@ -206,6 +216,8 @@ class FindMissingExtremes(object):
 		w = Panel(title="Find Missing Extremes", frame=NSMakeRect(200, 200, 380, 320))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
+		# only take keyboard focus when a text field is clicked, not for checkboxes / buttons
+		w.setBecomesKeyOnlyIfNeeded_(True)
 		self.window = w
 		self.boxes = {}
 		autoLayout(w.contentView().widthAnchor(), None, 360, relation=NSLayoutRelationGreaterThanOrEqual)
@@ -253,7 +265,7 @@ class FindMissingExtremes(object):
 		autoLayout(self.button.bottom, w.bottom, -14)
 
 		w.open()
-		w.makeKeyWindow()
+		focusFont(Glyphs.font)
 
 	def settings(self):
 		s = dict((key, bool(box.state())) for key, box in self.boxes.items())
@@ -290,6 +302,7 @@ class FindMissingExtremes(object):
 
 		tab = self.resultTab(font) if s["reuse"] else None
 		self.tab = showInTab(font, tab, layers)
+		focusFont(font)
 
 		Glyphs.clearLog()
 		print("Find Missing Extremes — %s (tolerance %g)" % (font.familyName, s["tolerance"]))
@@ -301,7 +314,7 @@ class FindMissingExtremes(object):
 # a panel left open by a previous run: just refresh it, otherwise open a new one
 previous = getattr(builtins, "_klimFindMissingExtremes", None)
 if previous is not None and previous.window.isVisible():
-	previous.window.makeKeyAndOrderFront_(None)
+	previous.window.orderFront_(None)
 	previous.update(None)
 else:
 	builtins._klimFindMissingExtremes = FindMissingExtremes()

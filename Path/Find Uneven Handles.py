@@ -251,6 +251,16 @@ def showInTab(font, tab, layers):
 	return tab
 
 
+def focusFont(font):
+	"""Give keyboard focus back to the font window, so the panel never keeps it:
+	other scripts run by shortcut (e.g. CurveEQ Balance Handles) then act on the
+	edit view as usual."""
+	try:
+		font.parent.windowControllers()[0].window().makeKeyAndOrderFront_(None)
+	except Exception:
+		pass
+
+
 def isResultTab(tab):
 	try:
 		text = tab.text or ""
@@ -335,6 +345,8 @@ class FindUnevenHandles(object):
 		w = Panel(title="Find Uneven Handles", frame=NSMakeRect(200, 200, 420, 300))
 		w.setHidesOnDeactivate_(False)
 		w.setFloatingPanel_(True)
+		# only take keyboard focus when a text field is clicked, not for checkboxes / buttons
+		w.setBecomesKeyOnlyIfNeeded_(True)
 		self.window = w
 		self.boxes = {}
 		self.fields = {}
@@ -380,7 +392,7 @@ class FindUnevenHandles(object):
 		w.contentView().layoutSubtreeIfNeeded()
 		w.setContentSize_(w.contentView().fittingSize())
 		w.open()
-		w.makeKeyWindow()
+		focusFont(Glyphs.font)
 
 	def settings(self):
 		s = dict((key, bool(box.state())) for key, box in self.boxes.items())
@@ -420,6 +432,7 @@ class FindUnevenHandles(object):
 		layers = tabLayers(font, [(label, layersByKind[kind]) for kind, label in KINDS], LABEL_NONE)
 		tab = self.resultTab(font) if s["reuse"] else None
 		self.tab = showInTab(font, tab, layers)
+		focusFont(font)
 
 		Glyphs.clearLog()
 		print("Find Uneven Handles — %s (ratio ≥ %g, tension ≥ %g, %s)" % (
@@ -433,7 +446,7 @@ class FindUnevenHandles(object):
 # a panel left open by a previous run: just refresh it, otherwise open a new one
 previous = getattr(builtins, "_klimFindUnevenHandles", None)
 if previous is not None and previous.window.isVisible():
-	previous.window.makeKeyAndOrderFront_(None)
+	previous.window.orderFront_(None)
 	previous.update(None)
 else:
 	builtins._klimFindUnevenHandles = FindUnevenHandles()
