@@ -2,15 +2,14 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Finds segments that lie on top of each other (overlay, not just cross) and shows the
-glyphs in a tab:
-- line "within path:": a contour runs back over itself (spur, doubled edge)
-- line "between paths:": two contours of the same layer share a stretch of edge
-- line "with components:": a contour, or another component, lies on a component's edge
+Finds segments that lie exactly on top of each other (overlay, not just cross) and shows
+the glyphs in a tab:
+- line "paths:": contours of the layer overlay each other or themselves (shared edge,
+  duplicated path, a contour running back over itself)
+- line "components:": a contour, or another component, lies exactly on a component's edge
   (overlays inside one component are reported in that component's own glyph)
-Lines and curves both count, in either direction. A stretch is an overlay when the two
-segments stay within the tolerance (default 1 unit) of each other for at least 2 units;
-crossings, corners and curves that only touch (tangent) are not reported.
+Lines and curves both count, in either direction, also when only part of a segment is
+shared. Crossings, corners and curves that only touch are not reported.
 A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed so
 fixed glyphs drop out. With "Select overlaying segments" on, the nodes of the overlaying
 segments are selected (own paths only; component outlines can't be selected).
@@ -31,24 +30,24 @@ try:
 except ImportError:
 	GSLINE, GSCURVE, GSOFFCURVE = "line", "curve", "offcurve"
 
-VERSION = "0.1.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.2.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindOverlayingSegments."
-KIND_WITHIN = "within path"
-KIND_BETWEEN = "between paths"
-KIND_COMPONENT = "with components"
-# (kind, tab label, checkbox pref key), in tab order
+KIND_PATHS = "paths"
+KIND_COMPONENT = "components"
+# (kind, tab label), in tab order; the kind is also the checkbox pref key
 KINDS = [
-	(KIND_WITHIN, "within path: "),
-	(KIND_BETWEEN, "between paths: "),
-	(KIND_COMPONENT, "with components: "),
+	(KIND_PATHS, "paths: "),
+	(KIND_COMPONENT, "components: "),
 ]
-KIND_KEYS = {KIND_WITHIN: "within", KIND_BETWEEN: "between", KIND_COMPONENT: "components"}
 LABEL_NONE = "no overlaying segments"
 
+# Exact overlays only: EPS just absorbs floating point and the flattening of curves
+# (no setting, Rosalie: "we look for exactly overlaying").
+EPS = 0.05
 STEP_A = 0.5       # sampling step along the tested segment, units
-STEP_B = 1.0       # flattening step of the other segment (chord error < 0.03 for radii > 4)
-MIN_LENGTH = 2.0   # shorter shared stretches are crossings or corners, not overlays
-STAY_RATIO = 0.75  # an overlay stays close: its stretch at tolerance/4 is at least this share of the stretch at tolerance
+STEP_B = 0.5       # flattening step of the other segment (chord error < 0.01 for radii > 3)
+MIN_LENGTH = 1.0   # shorter shared stretches are crossings or corners, not overlays
+STAY_RATIO = 0.75  # an overlay stays on the other segment: its stretch at EPS/4 is at least this share of the stretch at EPS
 
 
 # ---------- geometry ----------
@@ -130,6 +129,33 @@ def longestRun(samples, other, tol):
 		else:
 			start = None
 	return best
+
+
+def lineOverlay(a, b):
+	"""Shared stretch of two straight segments, exactly collinear: (length, start, end) or None."""
+	(ax0, ay0), (ax1, ay1) = a
+	(bx0, by0), (bx1, by1) = b
+	dx, dy = ax1 - ax0, ay1 - ay0
+	length = math.hypot(dx, dy)
+	if length == 0:
+		return None
+	for x, y in b:  # both ends of b on a's line
+		if abs((x - ax0) * dy - (y - ay0) * dx) / length > EPS:
+			return None
+	ux, uy = dx / length, dy / length
+	t0 = (bx0 - ax0) * ux + (by0 - ay0) * uy
+	t1 = (bx1 - ax0) * ux + (by1 - ay0) * uy
+	lo, hi = max(0.0, min(t0, t1)), min(length, max(t0, t1))
+	if hi - lo < MIN_LENGTH:
+		return None
+	return (hi - lo, (ax0 + ux * lo, ay0 + uy * lo), (ax0 + ux * hi, ay0 + uy * hi))
+
+
+def segmentLength(pts):
+	if len(pts) == 2:
+		return math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
+	flat = flatten(pts, STEP_B)
+	return sum(math.hypot(flat[k + 1][0] - flat[k][0], flat[k + 1][1] - flat[k][1]) for k in range(len(flat) - 1))
 
 
 def overlay(a, b, tol):
@@ -229,28 +255,36 @@ def layerSegments(layer, withComponents):
 	return segments
 
 
+def same(p, q):
+	return abs(p[0] - q[0]) <= EPS and abs(p[1] - q[1]) <= EPS
+
+
+def segmentOverlay(a, b):
+	"""Shared stretch of two Segments: (length, start, end) or None."""
+	if len(a.pts) == len(b.pts):
+		if all(same(p, q) for p, q in zip(a.pts, b.pts)) or all(same(p, q) for p, q in zip(a.pts, b.pts[::-1])):
+			return (segmentLength(a.pts), a.pts[0], a.pts[-1])  # identical segment
+		if len(a.pts) == 2:
+			return lineOverlay(a.pts, b.pts)
+	return overlay(a.samples(), b.poly(), EPS)
+
+
 def layerProblems(layer, s):
 	"""[(kind, segment A, segment B, (length, start, end))] for one layer."""
-	wanted = set(kind for kind, _ in KINDS if s[KIND_KEYS[kind]])
+	wanted = set(kind for kind, _ in KINDS if s[kind])
 	segments = layerSegments(layer, KIND_COMPONENT in wanted)
-	tol = s["tolerance"]
 	problems = []
-	boxes = [bounds(seg.pts, tol) for seg in segments]  # control points contain the curve
+	boxes = [bounds(seg.pts, EPS) for seg in segments]  # control points contain the curve
 	for i in range(len(segments)):
 		a = segments[i]
 		for j in range(i + 1, len(segments)):
 			b = segments[j]
 			if a.source[0] == "component" and a.source == b.source:
 				continue  # inside one component: reported in the component's own glyph
-			if "component" in (a.source[0], b.source[0]):
-				kind = KIND_COMPONENT
-			elif a.source == b.source:
-				kind = KIND_WITHIN
-			else:
-				kind = KIND_BETWEEN
+			kind = KIND_COMPONENT if "component" in (a.source[0], b.source[0]) else KIND_PATHS
 			if kind not in wanted or not boundsTouch(boxes[i], boxes[j]):
 				continue
-			run = overlay(a.samples(), b.poly(), tol)
+			run = segmentOverlay(a, b)
 			if run is not None:
 				problems.append((kind, a, b, run))
 	return problems
@@ -277,8 +311,9 @@ def scanFont(font, s):
 				continue
 			nodes, kindsHere = [], set()
 			for kind, a, b, (length, start, end) in problems:
-				log.append("%-20s %-24s %-16s %s on %s: %d units from (%d, %d) to (%d, %d)" % (
-					glyph.name, layer.name, kind, a.describe(), b.describe(), round(length),
+				where = "same path" if a.source == b.source else kind
+				log.append("%-20s %-24s %-12s %s on %s: %d units from (%d, %d) to (%d, %d)" % (
+					glyph.name, layer.name, where, a.describe(), b.describe(), round(length),
 					round(start[0]), round(start[1]), round(end[0]), round(end[1])))
 				kindsHere.add(kind)
 				for seg in (a, b):
@@ -435,33 +470,14 @@ class FindOverlayingSegments(object):
 
 		# --- what to look for ---
 		title = self.header("Look for overlaying segments", w.top, 14)
-		box = self.checkbox("Within one path", "within", True, title.bottom, gap=8)
-		box.setToolTip_("A contour runs back over itself: a spur or a doubled edge.")
-		box = self.checkbox("Between paths", "between", True, box.bottomAnchor())
-		box.setToolTip_("Two contours of the same layer share a stretch of edge, or a path is duplicated.")
-		box = self.checkbox("With components", "components", True, box.bottomAnchor())
+		box = self.checkbox("Paths", "paths", True, title.bottom, gap=8)
+		box.setToolTip_("Contours of the layer lie on each other or on themselves: a shared edge, a duplicated path, a spur or doubled edge.")
+		box = self.checkbox("Components", "components", True, box.bottomAnchor())
 		box.setToolTip_("A contour, or another component, lies on a component's edge. Overlays inside one component are reported in that component's own glyph.")
 
 		# --- script settings, separated from the checks ---
 		settings = self.header("Settings", box.bottomAnchor(), 20)
-		tolLabel = Label(text="Tolerance")
-		w.add(tolLabel)
-		tol = NSTextField.textFieldWithString_("%g" % pref("tolerance", 1.0))
-		tol.setTranslatesAutoresizingMaskIntoConstraints_(False)
-		self.hug(tol)
-		w.add(tol)
-		autoLayout(tol.topAnchor(), settings.bottom, 8)
-		autoLayout(tol.widthAnchor(), None, 44)
-		autoLayout(tolLabel.left, w.left, 16)
-		autoLayout(tolLabel.centerYAnchor(), tol.centerYAnchor(), 0)
-		autoLayout(tol.leadingAnchor(), tolLabel.right, 6)
-		unit = Label(text="units")
-		w.add(unit)
-		autoLayout(unit.left, tol.trailingAnchor(), 6)
-		autoLayout(unit.centerYAnchor(), tol.centerYAnchor(), 0)
-		tolLabel.setToolTip_("How close two segments must stay to count as lying on each other (1 also catches rounding after splitting a curve).")
-		self.fields["tolerance"] = (tol, 1.0)
-		box = self.checkbox("Selected glyphs only", "selected", False, tol.bottomAnchor(), gap=8)
+		box = self.checkbox("Selected glyphs only", "selected", False, settings.bottom, gap=8)
 		box = self.checkbox("Select overlaying segments", "select", True, box.bottomAnchor())
 		box = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, box.bottomAnchor())
 
@@ -486,7 +502,6 @@ class FindOverlayingSegments(object):
 
 	def settings(self):
 		s = dict((key, bool(box.state())) for key, box in self.boxes.items())
-		s["tolerance"] = number(self.fields["tolerance"][0], 1.0, 0.01)
 		for key, value in s.items():
 			Glyphs.defaults[PREFIX + key] = value
 		return s
@@ -508,7 +523,7 @@ class FindOverlayingSegments(object):
 			self.status.setStringValue_("No font open.")
 			return
 		s = self.settings()
-		if not any(s[KIND_KEYS[kind]] for kind, _ in KINDS):
+		if not any(s[kind] for kind, _ in KINDS):
 			self.status.setStringValue_("Tick at least one thing to look for.")
 			return
 		start = time.time()
@@ -524,7 +539,7 @@ class FindOverlayingSegments(object):
 		focusFont(font)
 
 		Glyphs.clearLog()
-		print("Find Overlaying Segments %s — %s (tolerance %g units)" % (VERSION, font.familyName, s["tolerance"]))
+		print("Find Overlaying Segments %s — %s" % (VERSION, font.familyName))
 		print("\n".join(log) if log else "No overlaying segments.")
 		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
 		self.status.setStringValue_("v" + VERSION + " · %s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
