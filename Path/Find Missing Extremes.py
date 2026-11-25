@@ -25,7 +25,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.5.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.5.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindMissingExtremes."
 KIND_V = "vertical"
 KIND_H = "horizontal"
@@ -78,7 +78,7 @@ def missingOnAxis(values, tolerance):
 
 def layerProblems(layer, s, slant):
 	"""[(kind, x, y, bulge, segment nodes)] for one layer."""
-	tolerance = s["tolerance"] if s["useTolerance"] else MIN_BULGE
+	tolerance = s["tolerance"] if s["ignoreSmallBulges"] else MIN_BULGE
 	problems = []
 	for path in layer.paths:
 		nodes = list(path.nodes)
@@ -290,7 +290,8 @@ class FindMissingExtremes(object):
 
 		# --- script settings, separated from the checks ---
 		settings = self.header("Settings", box.bottomAnchor(), 20)
-		box = self.checkbox("Ignore bulges up to", "useTolerance", True, settings.bottom, gap=8)
+		# pref key renamed in 0.5.1 so the new default (off) applies even where 0.5.0 saved "on"
+		box = self.checkbox("Ignore bulges up to", "ignoreSmallBulges", False, settings.bottom, gap=8)
 		self.inlineField(box, None, "tolerance", 1.0, "units past the end nodes")
 		box.setToolTip_("Skip curves that pass their end nodes by only this much (invisible). Untick for a run that ignores nothing.")
 		box = self.checkbox("Italic masters: vertical extremes along the italic angle", "italic", False, box.bottomAnchor())
@@ -359,7 +360,7 @@ class FindMissingExtremes(object):
 
 		Glyphs.clearLog()
 		print("Find Missing Extremes %s — %s (%s%s)" % (VERSION, font.familyName,
-			"bulges ≤ %g units ignored" % s["tolerance"] if s["useTolerance"] else "small bulges included",
+			"bulges ≤ %g units ignored" % s["tolerance"] if s["ignoreSmallBulges"] else "small bulges included",
 			", italic angle" if s["italic"] else ""))
 		print("\n".join(log) if log else "No missing extremes.")
 		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
