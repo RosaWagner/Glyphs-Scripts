@@ -30,7 +30,7 @@ try:
 except ImportError:
 	GSLINE, GSCURVE, GSOFFCURVE = "line", "curve", "offcurve"
 
-VERSION = "0.2.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.3.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindOverlayingSegments."
 KIND_PATHS = "paths"
 KIND_COMPONENT = "components"
@@ -47,6 +47,8 @@ EPS = 0.05
 STEP_A = 0.5       # sampling step along the tested segment, units
 STEP_B = 0.5       # flattening step of the other segment (chord error < 0.01 for radii > 3)
 MIN_LENGTH = 1.0   # shorter shared stretches are crossings or corners, not overlays
+COARSE = 24        # samples per segment for the quick point-on-segment test
+ANGLE_EPS = 0.01   # radians: directions this close count as the same
 STAY_RATIO = 0.75  # an overlay stays on the other segment: its stretch at EPS/4 is at least this share of the stretch at EPS
 
 
@@ -200,6 +202,8 @@ def pathSegments(nodes, closed, transform=None):
 
 
 def componentLayer(comp, layer):
+	"""The (decomposed) layer a component draws. Cached per Update: the same base glyphs
+	are used by many composites."""
 	src = None
 	try:
 		src = comp.componentLayer
@@ -210,9 +214,32 @@ def componentLayer(comp, layer):
 		if glyph is None:
 			return None
 		src = glyph.layers[layer.associatedMasterId]
-	if src is not None and src.components:
-		src = src.copyDecomposedLayer()
-	return src
+	if src is None:
+		return None
+	key = (comp.componentName, src.layerId)
+	if key not in COMPONENT_CACHE:
+		dec = src.copyDecomposedLayer() if src.components else src
+		COMPONENT_CACHE[key] = [([(n.position.x, n.position.y, n.type) for n in path.nodes], path.closed) for path in dec.paths]
+	return COMPONENT_CACHE[key]
+
+
+COMPONENT_CACHE = {}
+
+
+class _N(object):
+	"""Plain node stand-in for cached component outlines."""
+	__slots__ = ("position", "type")
+
+	def __init__(self, x, y, t):
+		self.position = _P(x, y)
+		self.type = t
+
+
+class _P(object):
+	__slots__ = ("x", "y")
+
+	def __init__(self, x, y):
+		self.x, self.y = x, y
 
 
 class Segment(object):
@@ -221,12 +248,18 @@ class Segment(object):
 		self.nodes = nodes      # GSNodes of the own path, None for component outlines
 		self.source = source    # ("path", index) or ("component", index)
 		self.label = label
-		self._samples = self._poly = None
+		self._samples = self._poly = self._coarse = None
+		self.box = bounds(pts)  # control points contain the curve
 
 	def samples(self):
 		if self._samples is None:
 			self._samples = flatten(self.pts, STEP_A)
 		return self._samples
+
+	def coarse(self):
+		if self._coarse is None:
+			self._coarse = [pointAt(self.pts, i / float(COARSE)) for i in range(COARSE + 1)]
+		return self._coarse
 
 	def poly(self):
 		if self._poly is None:
@@ -249,14 +282,100 @@ def layerSegments(layer, withComponents):
 			if src is None:
 				continue
 			transform = tuple(comp.transform)
-			for path in src.paths:
-				for pts, ns in pathSegments(list(path.nodes), path.closed, transform):
+			for nodes, closed in src:
+				for pts, ns in pathSegments([_N(*n) for n in nodes], closed, transform):
 					segments.append(Segment(pts, None, ("component", ci), comp.componentName))
 	return segments
 
 
 def same(p, q):
 	return abs(p[0] - q[0]) <= EPS and abs(p[1] - q[1]) <= EPS
+
+
+def derivative(pts, t):
+	if len(pts) == 2:
+		return (pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
+	p0, p1, p2, p3 = pts
+	mt = 1 - t
+	return (3 * (mt * mt * (p1[0] - p0[0]) + 2 * mt * t * (p2[0] - p1[0]) + t * t * (p3[0] - p2[0])),
+		3 * (mt * mt * (p1[1] - p0[1]) + 2 * mt * t * (p2[1] - p1[1]) + t * t * (p3[1] - p2[1])))
+
+
+def pointAt(pts, t):
+	if len(pts) == 2:
+		return (pts[0][0] + (pts[1][0] - pts[0][0]) * t, pts[0][1] + (pts[1][1] - pts[0][1]) * t)
+	return cubicPoint(pts[0], pts[1], pts[2], pts[3], t)
+
+
+def unit(v):
+	l = math.hypot(v[0], v[1])
+	return None if l < 1e-9 else (v[0] / l, v[1] / l)
+
+
+def inward(pts, end):
+	"""Direction from an end point (0 = start, 1 = end) into the segment (retracted handles ok)."""
+	ordered = pts if end == 0 else pts[::-1]
+	for q in ordered[1:]:
+		d = unit((q[0] - ordered[0][0], q[1] - ordered[0][1]))
+		if d:
+			return d
+	return None
+
+
+def project(seg, p):
+	"""(t, distance) of the point of segment `seg` nearest to p."""
+	pts = seg.pts
+	if len(pts) == 2:
+		(x0, y0), (x1, y1) = pts
+		dx, dy = x1 - x0, y1 - y0
+		l2 = dx * dx + dy * dy
+		t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - x0) * dx + (p[1] - y0) * dy) / l2))
+		return t, math.hypot(p[0] - x0 - t * dx, p[1] - y0 - t * dy)
+	coarse = seg.coarse()
+	k = min(range(len(coarse)), key=lambda i: (coarse[i][0] - p[0]) ** 2 + (coarse[i][1] - p[1]) ** 2)
+	t = k / (len(coarse) - 1.0)
+	for _ in range(8):  # Newton on the squared distance
+		q = pointAt(pts, t)
+		d1 = derivative(pts, t)
+		h = 1e-4
+		d1b = derivative(pts, min(1.0, t + h))
+		d2 = ((d1b[0] - d1[0]) / h, (d1b[1] - d1[1]) / h)
+		g = (q[0] - p[0]) * d1[0] + (q[1] - p[1]) * d1[1]
+		gg = d1[0] * d1[0] + d1[1] * d1[1] + (q[0] - p[0]) * d2[0] + (q[1] - p[1]) * d2[1]
+		if gg <= 0:
+			break
+		t = max(0.0, min(1.0, t - g / gg))
+	q = pointAt(pts, t)
+	return t, math.hypot(q[0] - p[0], q[1] - p[1])
+
+
+def mayOverlay(a, b):
+	"""Cheap necessary condition: a shared stretch always starts at an end point of one
+	segment lying on the other, with both segments heading the same way from there.
+	(A smooth node between two segments fails: they head away from each other.)"""
+	for src, other in ((a, b), (b, a)):
+		for end in (0, 1):
+			p = src.pts[0] if end == 0 else src.pts[-1]
+			ob = other.box
+			if p[0] < ob[0] - EPS or p[0] > ob[2] + EPS or p[1] < ob[1] - EPS or p[1] > ob[3] + EPS:
+				continue
+			t, d = project(other, p)
+			if d > EPS:
+				continue
+			into = inward(src.pts, end)
+			if into is None:
+				continue
+			if same(p, other.pts[0]):
+				ways = [inward(other.pts, 0)]
+			elif same(p, other.pts[-1]):
+				ways = [inward(other.pts, 1)]
+			else:
+				tangent = unit(derivative(other.pts, t))
+				ways = [tangent, (-tangent[0], -tangent[1])] if tangent else []
+			for w in ways:
+				if w and abs(into[0] * w[1] - into[1] * w[0]) < ANGLE_EPS and into[0] * w[0] + into[1] * w[1] > 0:
+					return True
+	return False
 
 
 def segmentOverlay(a, b):
@@ -266,6 +385,8 @@ def segmentOverlay(a, b):
 			return (segmentLength(a.pts), a.pts[0], a.pts[-1])  # identical segment
 		if len(a.pts) == 2:
 			return lineOverlay(a.pts, b.pts)
+	if not mayOverlay(a, b):
+		return None
 	return overlay(a.samples(), b.poly(), EPS)
 
 
@@ -274,7 +395,7 @@ def layerProblems(layer, s):
 	wanted = set(kind for kind, _ in KINDS if s[kind])
 	segments = layerSegments(layer, KIND_COMPONENT in wanted)
 	problems = []
-	boxes = [bounds(seg.pts, EPS) for seg in segments]  # control points contain the curve
+	boxes = [(seg.box[0] - EPS, seg.box[1] - EPS, seg.box[2] + EPS, seg.box[3] + EPS) for seg in segments]
 	for i in range(len(segments)):
 		a = segments[i]
 		for j in range(i + 1, len(segments)):
@@ -527,7 +648,9 @@ class FindOverlayingSegments(object):
 			self.status.setStringValue_("Tick at least one thing to look for.")
 			return
 		start = time.time()
+		COMPONENT_CACHE.clear()
 		layersByKind, glyphsByKind, log, selections = scanFont(font, s)
+		COMPONENT_CACHE.clear()
 
 		if s["select"]:
 			for layer, nodes in selections:
