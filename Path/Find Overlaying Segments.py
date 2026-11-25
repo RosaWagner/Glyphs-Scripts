@@ -2,20 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Finds segments that lie exactly on top of each other (overlay, not just cross) and shows
-the glyphs in a tab:
-- line "paths:": contours of the layer overlay each other or themselves (shared edge,
-  duplicated path, a contour running back over itself)
-- line "components:": a contour, or another component, lies exactly on a component's edge
-  (overlays inside one component are reported in that component's own glyph)
-Lines and curves both count, in either direction, also when only part of a segment is
-shared. Crossings, corners and curves that only touch are not reported.
-A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed so
-fixed glyphs drop out. With "Select overlaying segments" on, the nodes of the overlaying
-segments are selected (own paths only; component outlines can't be selected).
-Checks master and brace/bracket layers; each glyph is shown in the master (or brace/bracket
-layer) where the overlay is. Details (segments, shared stretch, length) go to the Macro
-window, which stays closed.
+Lists glyphs where segments lie exactly on top of each other, within paths or with components, in a tab that refreshes as you fix them.
 """
 
 import math
@@ -30,7 +17,7 @@ try:
 except ImportError:
 	GSLINE, GSCURVE, GSOFFCURVE = "line", "curve", "offcurve"
 
-VERSION = "0.3.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.3.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindOverlayingSegments."
 KIND_PATHS = "paths"
 KIND_COMPONENT = "components"

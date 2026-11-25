@@ -2,15 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Finds curves that run past an extremum without a node on it and shows the glyphs in a tab:
-- line "vertical:": missing node on a vertical tangent (x extreme, handles above and below)
-- line "horizontal:": missing node on a horizontal tangent (y extreme, handles left and right)
-A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
-so fixed glyphs drop out (untick "Reuse tab" to get a new tab each time).
-With "Select curves with missing extremes" on, the nodes of those curves are selected.
-Checks master and brace/bracket layers (paths only, components are skipped), all glyphs.
-Each glyph is shown in the master (or brace/bracket layer) where the extreme is missing.
-Details (master, position, bulge) go to the Macro window, which stays closed.
+Lists glyphs with curves missing a node on their vertical or horizontal extremes, in a tab that refreshes as you fix them.
 """
 
 import math
@@ -25,7 +17,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.6.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.6.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindMissingExtremes."
 KIND_V = "vertical"
 KIND_H = "horizontal"

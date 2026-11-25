@@ -2,26 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Finds curves with obviously uneven handles, the ones CurveEQ Balance would even out,
-and shows the glyphs in a tab:
-- line "uneven:": one handle is much longer than the other, relative to the triangle
-  the handles form (tension ratio above the threshold, or one handle retracted)
-- line "near inflection:": a handle reaches (almost) to the point where the two handle
-  lines cross, so the curve is close to getting an inflection
-- line "missing inflection:": the curve has an inflection point inside it (curvature
-  changes direction) without a node there; the position is logged
-All three tend to make bumps when converted to TrueType curves.
-Uneven / near inflection only check curves CurveEQ Balance can work on: both handles on
-the same side of the curve and handle directions at least 45° apart (S-curves are skipped
-there; they are what the inflection check finds).
-Nearly straight curves (turning less than the minimum angle, default 10°) are skipped:
-on them the tensions swing wildly with 1-unit handle moves, so they can't be balanced.
-A floating panel stays open: fix glyphs, press Update, and the same tab is refreshed
-so fixed glyphs drop out. With "Select flagged handles" on, the handles of the flagged
-curves are selected in every layer, so CurveEQ Balance can be run right away.
-Checks master and brace/bracket layers (paths only, components are skipped); each glyph
-is shown in the master (or brace/bracket layer) where the uneven handles are.
-Details (layer, curve, tensions) go to the Macro window, which stays closed.
+Lists glyphs with uneven handles, handles close to an inflection, or missing inflection points, in a tab that refreshes as you fix them.
 """
 
 import math
@@ -36,7 +17,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.9.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.9.2"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindUnevenHandles."
 KIND_UNEVEN = "uneven"
 KIND_CLOSE = "near inflection"
@@ -49,6 +30,7 @@ KINDS = [
 ]
 LABEL_NONE = "no uneven handles"
 T_EPS = 1e-3  # ignore inflections at the very ends of a curve
+NODE_DISTANCE = 1.0  # units: an inflection this close to a node is on the node
 MIN_ANGLE = math.radians(45)  # same condition as CurveEQ Balance
 
 
@@ -153,11 +135,12 @@ def layerProblems(layer, s):
 			kinds, details = [], []
 
 			if s["inflectionPoint"]:
-				ts = inflectionTs(*pts)
-				if ts:
+				# an inflection less than NODE_DISTANCE from a node already has its node
+				points = [cubicPoint(*(pts + [t])) for t in inflectionTs(*pts)]
+				points = [p for p in points if min(math.hypot(p[0] - q[0], p[1] - q[1]) for q in (pts[0], pts[3])) > NODE_DISTANCE]
+				if points:
 					kinds.append(KIND_POINT)
-					details.append("inflection at " + ", ".join(
-						"(%d, %d)" % tuple(round(v) for v in cubicPoint(*(pts + [t]))) for t in ts))
+					details.append("inflection at " + ", ".join("(%d, %d)" % (round(p[0]), round(p[1])) for p in points))
 
 			if s["uneven"] or s["inflection"]:
 				minTurn = s["minTurn"] if s["useMinTurn"] else 0.0
