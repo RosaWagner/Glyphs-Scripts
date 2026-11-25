@@ -25,7 +25,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.5.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.6.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindMissingExtremes."
 KIND_V = "vertical"
 KIND_H = "horizontal"
@@ -76,7 +76,7 @@ def missingOnAxis(values, tolerance):
 	return hits
 
 
-def layerProblems(layer, s, slant):
+def layerProblems(layer, s):
 	"""[(kind, x, y, bulge, segment nodes)] for one layer."""
 	tolerance = s["tolerance"] if s["ignoreSmallBulges"] else MIN_BULGE
 	problems = []
@@ -93,9 +93,7 @@ def layerProblems(layer, s, slant):
 			xs = [n.position.x for n in segment]
 			ys = [n.position.y for n in segment]
 			if s[KIND_V]:
-				# italic option: measure along the italic angle (de-slanted x)
-				axis = [x - y * slant for x, y in zip(xs, ys)] if slant else xs
-				for t, bulge in missingOnAxis(axis, tolerance):
+				for t, bulge in missingOnAxis(xs, tolerance):
 					problems.append((KIND_V, cubic(*(xs + [t])), cubic(*(ys + [t])), bulge, segment))
 			if s[KIND_H]:
 				for t, bulge in missingOnAxis(ys, tolerance):
@@ -119,12 +117,7 @@ def scanFont(font, s):
 		for layer in glyph.layers:
 			if not (layer.isMasterLayer or layer.isSpecialLayer) or not layer.paths:
 				continue
-			slant = 0
-			if s["italic"]:
-				master = layer.associatedFontMaster()
-				if master and master.italicAngle:
-					slant = math.tan(math.radians(master.italicAngle))
-			problems = layerProblems(layer, s, slant)
+			problems = layerProblems(layer, s)
 			if not problems:
 				continue
 			nodes, kindsHere = [], set()
@@ -294,8 +287,6 @@ class FindMissingExtremes(object):
 		box = self.checkbox("Ignore bulges up to", "ignoreSmallBulges", False, settings.bottom, gap=8)
 		self.inlineField(box, None, "tolerance", 1.0, "units past the end nodes")
 		box.setToolTip_("Skip curves that pass their end nodes by only this much (invisible). Untick for a run that ignores nothing.")
-		box = self.checkbox("Italic masters: vertical extremes along the italic angle", "italic", False, box.bottomAnchor())
-		box.setToolTip_("In masters with an italic angle, look for extremes perpendicular to the slant instead of true vertical tangents.")
 		box = self.checkbox("Selected glyphs only", "selected", False, box.bottomAnchor())
 		box = self.checkbox("Select curves with missing extremes", "select", True, box.bottomAnchor())
 		box = self.checkbox("Reuse tab (refresh the result tab)", "reuse", True, box.bottomAnchor())
@@ -359,9 +350,8 @@ class FindMissingExtremes(object):
 		focusFont(font)
 
 		Glyphs.clearLog()
-		print("Find Missing Extremes %s — %s (%s%s)" % (VERSION, font.familyName,
-			"bulges ≤ %g units ignored" % s["tolerance"] if s["ignoreSmallBulges"] else "small bulges included",
-			", italic angle" if s["italic"] else ""))
+		print("Find Missing Extremes %s — %s (%s)" % (VERSION, font.familyName,
+			"bulges ≤ %g units ignored" % s["tolerance"] if s["ignoreSmallBulges"] else "small bulges included"))
 		print("\n".join(log) if log else "No missing extremes.")
 		counts = ", ".join("%d %s" % (len(glyphsByKind[kind]), kind) for kind, _ in KINDS)
 		self.status.setStringValue_("v" + VERSION + " · %s: %s (glyphs, %.1f s)" % (time.strftime("%H:%M:%S"), counts, time.time() - start))
