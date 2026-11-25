@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Lists glyphs with uneven handles, handles close to an inflection, or missing inflection points, in a tab that refreshes as you fix them.
+Lists glyphs with uneven handles, handles close to an inflection, or missing inflection points.
 """
 
 import math
@@ -17,7 +17,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.9.2"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.9.3"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindUnevenHandles."
 KIND_UNEVEN = "uneven"
 KIND_CLOSE = "near inflection"

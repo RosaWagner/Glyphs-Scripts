@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Lists glyphs where segments lie exactly on top of each other, within paths or with components, in a tab that refreshes as you fix them.
+Lists glyphs where segments lie exactly on top of each other, within paths or with components.
 """
 
 import math
@@ -17,7 +17,7 @@ try:
 except ImportError:
 	GSLINE, GSCURVE, GSOFFCURVE = "line", "curve", "offcurve"
 
-VERSION = "0.3.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.3.2"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindOverlayingSegments."
 KIND_PATHS = "paths"
 KIND_COMPONENT = "components"

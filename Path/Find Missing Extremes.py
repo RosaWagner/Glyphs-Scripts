@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Lists glyphs with curves missing a node on their vertical or horizontal extremes, in a tab that refreshes as you fix them.
+Lists glyphs with curves missing a node on their vertical or horizontal extremes.
 """
 
 import math
@@ -17,7 +17,7 @@ try:
 except ImportError:
 	GSCURVE, GSOFFCURVE = "curve", "offcurve"
 
-VERSION = "0.6.1"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
+VERSION = "0.6.2"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 PREFIX = "com.klim.FindMissingExtremes."
 KIND_V = "vertical"
 KIND_H = "horizontal"
