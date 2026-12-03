@@ -2,24 +2,12 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Step 1: opens a tab with all base letters and reports in the Macro window:
-- missing anchors: top and bottom everywhere; also ogonek on A E I O U (all cases);
-  no bottom needed on ogonek letters (Aogonek, uogonek, ...)
-- unnecessary anchors (anything not in LEGAL_ANCHORS)
-- ogonek letters whose top anchor differs from their base letter's (Aogonek vs A).
-Then a floating panel walks through the steps (you can keep working in Glyphs meanwhile);
-each step: Apply / Skip, then once applied Keep / Revert:
-1) rename right-on-baseline → ogonek and side → top_viet
-2) remove unnecessary anchors
-3) add missing anchors (existing anchors are not moved)
-Changed glyphs are colored orange.
-
-Base letter = exporting Letter drawn with outlines only (no components),
-except ligatures, ordinals and the names in EXCLUDE,
-plus the mixed composites listed in INCLUDE (if present in the font).
+Checks the anchors of all base letters, then renames, removes and adds anchors step by step.
 """
 
 from GlyphsApp import Glyphs
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 REQUIRED_ANCHORS = ("top", "bottom")
 

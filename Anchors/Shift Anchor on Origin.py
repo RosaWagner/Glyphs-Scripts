@@ -2,16 +2,14 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Shift the outline of selected glyphs so their anchor is positioned at the left sidebearing edge.
-Applies to every master layer of each selected glyph (each master uses its own italic angle).
-For non-italic fonts: anchor at x=0
-For italic fonts: account for italic angle offset
-Priority: single anchor > "_top" > "_bottom" > any anchor starting with "_"
+Shifts the outlines of selected glyphs so their anchor sits on the left sidebearing, in every master.
 """
 
 import math
 from AppKit import NSAffineTransform
 from GlyphsApp import Glyphs
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 
 def shiftMatrix(xShift):

@@ -1,10 +1,10 @@
 #MenuTitle: Color Selected Glyphs
 # -*- coding: utf-8 -*-
 __doc__="""
-Colors selected glyphs to differentiate if they are Base Glyphs, Composites or Mixed Composites.
-Glyphs with at least one component whose automatic alignment is disabled
-in at least one master are colored gray (overrides the other colors).
+Colors selected glyphs as base glyphs, composites or mixed composites.
 """
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 Font = Glyphs.font
 Font.disableUpdateInterface()

@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 __doc__ = """
 Renames every layer called OLD_NAME to NEW_NAME in the selected glyphs.
-Master layers are skipped (their name comes from the master).
 """
 
 from GlyphsApp import Glyphs
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 OLD_NAME = "Old name"
 NEW_NAME = "New name"

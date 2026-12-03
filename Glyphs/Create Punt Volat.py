@@ -2,19 +2,12 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function, unicode_literals
 __doc__ = """
-Creates (or updates) the Catalan middle dot glyphs from dotaccentcmb:
-  periodcentered.loclCAT       (between l and l,     RSB linked to ldot)
-  periodcentered.loclCAT.cap   (between L and L,     width 0)
-  periodcentered.loclCAT.sc    (between L.sc / L.sc, width 0, only if L.sc exists)
-In every master the dot is centered between the two stems using spacing only:
-no anchors, automatic alignment off, sidebearings locked with metrics keys.
-The stems are measured at the height of the dot's center, so slanted stems
-(italics) are centered correctly; the metrics key values are read back from
-Glyphs, so they match its italic sidebearing measurement.
-The vertical position is taken from the dotaccentcmb in Ldot / ldot / Ldot.sc.
+Creates or updates the Catalan middle dot glyphs (requires dotaccentcmb in Ldot and ldot).
 """
 
 from GlyphsApp import Glyphs, GSGlyph, GSComponent
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 DOT = "dotaccentcmb"
 

@@ -1,10 +1,12 @@
 # MenuTitle: Populate Background With Path
 # -*- coding: utf-8 -*-
 __doc__ = """
-Take the outline of all selected glyphs, copy paste them in the background and decomposed them (for all masters).
+Copies the decomposed outlines of selected glyphs into their backgrounds, in every master.
 """
 
 from GlyphsApp import Glyphs
+
+VERSION = "1.0.0"  # major.minor.patch — bump with every change: patch = fix, minor = new option / behaviour
 
 font = Glyphs.font
 
